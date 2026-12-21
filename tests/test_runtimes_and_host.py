@@ -157,6 +157,66 @@ def test_anthropic_and_gemini_adapters_share_contract():
     assert r_gem.ok is True and r_gem.final_text == "Gemini ready."
 
 
+def test_gemini_tool_declarations_strip_unsupported_json_schema_keys():
+    vault = CredentialVault(backend=InMemoryCredentialBackend())
+    vault.save_key("gemini", "AIzaSyValidMockKey1234567890")
+    dispatcher = ActionDispatcher(
+        lifecycle=_mock_lifecycle(),
+        safety=SafetyGuard(enabled=True),
+        approvals=ApprovalManager(),
+    )
+    captured: dict = {}
+
+    def gem_handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"role": "model", "parts": [{"text": "ok"}]}}]},
+        )
+
+    gem = GeminiRuntime(vault=vault, dispatcher=dispatcher, transport=httpx.MockTransport(gem_handler))
+    asyncio.run(gem.execute("Say hi", RuntimeContext(task_id="tg", session_id="sg")))
+
+    declarations = captured["body"]["tools"][0]["functionDeclarations"]
+    assert declarations
+    # Gemini rejects additionalProperties/unknown JSON Schema fields with HTTP 400.
+    assert "additionalProperties" not in json.dumps(declarations)
+    launch = next(d for d in declarations if d["name"] == "desktop_launch_app")
+    assert launch["parameters"]["properties"]["application"]["enum"] == [
+        "notepad",
+        "paint",
+        "calculator",
+        "explorer",
+    ]
+    assert launch["parameters"]["required"] == ["application"]
+
+
+def test_gemini_schema_sanitizer_is_recursive_and_non_mutating():
+    from open_desktop_ai.runtimes.cloud_providers import _gemini_schema
+
+    source = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {"name": {"type": "string"}},
+                },
+            }
+        },
+    }
+    cleaned = _gemini_schema(source)
+
+    assert "additionalProperties" not in json.dumps(cleaned)
+    assert cleaned["properties"]["items"]["items"]["properties"]["name"] == {"type": "string"}
+    # The shared tool definitions must never be mutated.
+    assert source["additionalProperties"] is False
+    assert source["properties"]["items"]["items"]["additionalProperties"] is False
+
+
 def test_host_api_requires_auth_and_never_exposes_byok_secrets():
     vault = CredentialVault(backend=InMemoryCredentialBackend())
     host = OpenDesktopHost(vault=vault, enable_hotkey=False)

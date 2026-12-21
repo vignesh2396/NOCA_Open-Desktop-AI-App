@@ -459,6 +459,20 @@ class AnthropicRuntime(_BaseDirectCloudRuntime):
             )
 
 
+# Gemini function declarations accept an OpenAPI subset of JSON Schema and
+# reject unknown fields (e.g. additionalProperties) with HTTP 400.
+_GEMINI_UNSUPPORTED_SCHEMA_KEYS = frozenset({"additionalProperties", "$schema", "$id", "$defs", "definitions"})
+
+
+def _gemini_schema(schema: Any) -> Any:
+    """Deep-copy a JSON Schema keeping only fields Gemini accepts."""
+    if isinstance(schema, dict):
+        return {key: _gemini_schema(value) for key, value in schema.items() if key not in _GEMINI_UNSUPPORTED_SCHEMA_KEYS}
+    if isinstance(schema, list):
+        return [_gemini_schema(item) for item in schema]
+    return schema
+
+
 def _gemini_tools() -> list[dict[str, Any]]:
     return [
         {
@@ -466,7 +480,7 @@ def _gemini_tools() -> list[dict[str, Any]]:
                 {
                     "name": t["name"],
                     "description": t["description"],
-                    "parameters": t["parameters"],
+                    "parameters": _gemini_schema(t["parameters"]),
                 }
                 for t in SHARED_DESKTOP_TOOLS
             ]
