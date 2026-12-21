@@ -139,3 +139,19 @@ Record the checklist and installer version under `.reports/<date>/`.
 ## Effort
 
 S1 0.5-1 d, S2 0.5 d, S3 1-2 d, S4 1-2 d, S5 0.5 d, S6 1-2 d, S7 1 d.
+
+## Status (2026-12-21)
+
+| Step | Status | Evidence |
+|---|---|---|
+| S1 | Done (`0fe5182`) | 5 freeze-safety tests |
+| S2 | Done (`744cb5e`) | real sidecar subprocess: ready line, ping, authenticated shutdown, exit 0 |
+| S3 | Done (`6fd99ae`) | frozen artifact verified through the same contract |
+| S4 | Done (`3c65f36`) | 4 Rust tests; webview connected; graceful close and hard kill both leave no sidecar |
+| S5 | Done (`c4b4988`) | NSIS installer built and installed; installed app launched and connected |
+| S6 | Done (`6f281cc`) | runtime NOCA installer tests; Controller card Start/Stop/Get NOCA; install hints |
+| S7 | Partial | `.reports/2026-12-21/installer-final-verify.txt`: final installer (sha256 `5D2CCD92…`) installed to an isolated directory, launched, connected, and closed cleanly. A clean-VM / fresh-profile run was not possible here and remains to do. |
+
+Note: the unsigned uninstaller can be blocked by a security-scanner file lock right after the app
+runs; the install directory and registry key were removed manually once the lock cleared.
+Code signing (S8) was explicitly out of scope.

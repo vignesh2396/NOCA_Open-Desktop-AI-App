@@ -1,0 +1,7 @@
+installer: C:\Dev\Open-Desktop-AI\desktop\src-tauri\target\release\bundle\nsis\Open Desktop AI_0.2.0_x64-setup.exe
+size: 65640588 bytes
+sha256: 5D2CCD9255DBB63225BE9264CB88C05E35D099CE462644A38F094488B08BA11E
+isolated_target: C:\Users\vigne\AppData\Local\Temp\oda_install_verify
+main_exe: True  sidecar: True  uninstaller: True
+launched: sidecar_pid=9912 port=60269 webview_connected=True
+after_close: app_alive=False sidecar_alive=False
