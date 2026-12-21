@@ -1,0 +1,190 @@
+"""Integration tests for ActionDispatcher, direct cloud runtimes, and authenticated Host API."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from unittest.mock import MagicMock
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from open_desktop_ai.host import AUTH_HEADER, OpenDesktopHost
+from open_desktop_ai.runtimes import (
+    ActionDispatcher,
+    AnthropicRuntime,
+    GeminiRuntime,
+    OpenAIRuntime,
+    RuntimeContext,
+    StructuredActionRequest,
+)
+from open_desktop_ai.safety import SafetyGuard
+from open_desktop_ai.security import (
+    ApprovalManager,
+    CredentialVault,
+    InMemoryCredentialBackend,
+)
+
+
+def _mock_lifecycle():
+    lc = MagicMock()
+    lc.check_health.return_value = {"ok": True, "state": "ready"}
+    lc.get_client.return_value = MagicMock(
+        list_windows=lambda app=None, limit=50: {"roots": [{"root_id": "w1", "title": "Notepad"}]}
+    )
+    return lc
+
+
+def test_dispatcher_blocks_disallowed_tools_and_enforces_emergency_stop():
+    guard = SafetyGuard(enabled=True)
+    approvals = ApprovalManager()
+    dispatcher = ActionDispatcher(lifecycle=_mock_lifecycle(), safety=guard, approvals=approvals)
+
+    bad = dispatcher.dispatch(
+        StructuredActionRequest(task_id="t1", tool_name="shell_exec", arguments={"cmd": "whoami"})
+    )
+    assert bad.ok is False
+    assert bad.error_type == "DisallowedActionError"
+
+    # Trigger emergency stop and verify subsequent tool call is blocked.
+    stop_res = dispatcher.dispatch(
+        StructuredActionRequest(task_id="t1", tool_name="desktop_emergency_stop", arguments={"reason": "test"})
+    )
+    assert stop_res.ok is True
+    assert guard.stopped is True
+
+    blocked = dispatcher.dispatch(
+        StructuredActionRequest(task_id="t1", tool_name="desktop_list_windows", arguments={})
+    )
+    assert blocked.ok is False
+    assert blocked.error_type == "EmergencyStopError"
+
+
+def test_openai_runtime_mocked_tool_loop_and_invalid_key():
+    vault = CredentialVault(backend=InMemoryCredentialBackend())
+    guard = SafetyGuard(enabled=True)
+    dispatcher = ActionDispatcher(lifecycle=_mock_lifecycle(), safety=guard, approvals=ApprovalManager())
+
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        auth = request.headers.get("Authorization", "")
+        if "invalid" in auth:
+            return httpx.Response(401, json={"error": {"message": "Invalid API key"}})
+        if calls == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "tool_calls": [
+                                    {
+                                        "id": "call_1",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "desktop_list_windows",
+                                            "arguments": json.dumps({"limit": 5}),
+                                        },
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"role": "assistant", "content": "Done listing windows."}}]},
+        )
+
+    transport = httpx.MockTransport(handler)
+    rt = OpenAIRuntime(vault=vault, dispatcher=dispatcher, transport=transport)
+
+    # Without key -> controlled auth error.
+    res_nokey = asyncio.run(rt.execute("List windows", RuntimeContext(task_id="t0", session_id="s0")))
+    assert res_nokey.ok is False
+    assert "No API key" in (res_nokey.error or "")
+
+    # Invalid key -> controlled HTTP 401 message.
+    vault.save_key("openai", "sk-invalid-test-key-000")
+    res_bad = asyncio.run(rt.test_connection())
+    assert res_bad["ok"] is False
+    assert res_bad["error_type"] == "auth_error"
+
+    # Reset call counter for the valid execute loop.
+    calls = 0
+
+    # Valid mocked key -> executes tool loop via ActionDispatcher.
+    vault.save_key("openai", "sk-valid-mock-key-123456")
+    res_ok = asyncio.run(rt.execute("List windows", RuntimeContext(task_id="t1", session_id="s1")))
+    assert res_ok.ok is True
+    assert res_ok.steps == 2
+    assert len(res_ok.actions) == 1
+    assert res_ok.actions[0]["tool_name"] == "desktop_list_windows"
+    assert res_ok.final_text == "Done listing windows."
+
+
+def test_anthropic_and_gemini_adapters_share_contract():
+    vault = CredentialVault(backend=InMemoryCredentialBackend())
+    vault.save_key("anthropic", "sk-ant-valid-mock-123456")
+    vault.save_key("gemini", "AIzaSyValidMockKey1234567890")
+    dispatcher = ActionDispatcher(
+        lifecycle=_mock_lifecycle(),
+        safety=SafetyGuard(enabled=True),
+        approvals=ApprovalManager(),
+    )
+
+    def ant_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"content": [{"type": "text", "text": "Anthropic ready."}]})
+
+    def gem_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"role": "model", "parts": [{"text": "Gemini ready."}]}}]},
+        )
+
+    ant = AnthropicRuntime(vault=vault, dispatcher=dispatcher, transport=httpx.MockTransport(ant_handler))
+    gem = GeminiRuntime(vault=vault, dispatcher=dispatcher, transport=httpx.MockTransport(gem_handler))
+
+    r_ant = asyncio.run(ant.execute("Say hi", RuntimeContext(task_id="ta", session_id="sa")))
+    r_gem = asyncio.run(gem.execute("Say hi", RuntimeContext(task_id="tg", session_id="sg")))
+    assert r_ant.ok is True and r_ant.final_text == "Anthropic ready."
+    assert r_gem.ok is True and r_gem.final_text == "Gemini ready."
+
+
+def test_host_api_requires_auth_and_never_exposes_byok_secrets():
+    vault = CredentialVault(backend=InMemoryCredentialBackend())
+    host = OpenDesktopHost(vault=vault, enable_hotkey=False)
+    app = host.build_app()
+    secret = "sk-SUPER-SECRET-NEVER-LEAK-987654"
+
+    with TestClient(app) as client:
+        # Unauthenticated status rejected.
+        assert client.get("/api/status").status_code == 401
+        assert client.get("/api/ping").status_code == 200
+
+        headers = {AUTH_HEADER: host.session_token}
+        save_resp = client.put("/api/providers/openai/key", json={"api_key": secret}, headers=headers)
+        assert save_resp.status_code == 200
+        assert secret not in save_resp.text
+
+        # Neither providers nor status nor activity ever expose raw secret.
+        for path in ("/api/providers", "/api/status", "/api/activity"):
+            resp = client.get(path, headers=headers)
+            assert resp.status_code == 200
+            assert secret not in resp.text
+
+        # Delete removes credential cleanly.
+        del_resp = client.delete("/api/providers/openai/key", headers=headers)
+        assert del_resp.status_code == 200
+        assert vault.get_key("openai") is None
+
+        # Emergency stop & reset cycle.
+        assert client.post("/api/safety/stop", headers=headers).status_code == 200
+        assert client.post("/api/safety/reset", json={"confirmed_by_operator": False}, headers=headers).status_code == 400
+        assert client.post("/api/safety/reset", json={"confirmed_by_operator": True}, headers=headers).status_code == 200

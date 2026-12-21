@@ -1,0 +1,321 @@
+"""Persistent OpenCode v2.6.6 runtime adapter using the restricted MCP stdio bridge.
+
+Preserves the user's global OpenCode configuration by running inside an isolated
+workspace directory with a local `opencode.json` pointing to `open_desktop_ai.runtimes.mcp_server`.
+Supports persistent session IDs across follow-up turns, cancellation, and health monitoring.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import AsyncIterator
+
+from open_desktop_ai.automation import ControllerLifecycleManager
+from open_desktop_ai.runtimes.base import (
+    AgentRuntime,
+    RuntimeContext,
+    RuntimeEvent,
+    RuntimeHealth,
+    RuntimeResult,
+)
+from open_desktop_ai.safety import SafetyGuard
+
+
+def discover_opencode_binary() -> Path | None:
+    """Locate the installed OpenCode CLI without modifying global config."""
+    candidates = [
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "ai.opencode.desktop" / "opencode-cli.exe",
+    ]
+    for path in candidates:
+        if path.is_file():
+            return path
+    found = shutil.which("opencode") or shutil.which("opencode-cli")
+    return Path(found) if found else None
+
+
+class OpenCodeRuntime(AgentRuntime):
+    """Wraps OpenCode CLI with isolated MCP config and persistent session continuity."""
+
+    runtime_id = "opencode"
+    display_name = "OpenCode (MCP)"
+    default_model = "opencode/deepseek-v4.1-flash-free"
+
+    def __init__(
+        self,
+        *,
+        lifecycle: ControllerLifecycleManager,
+        safety: SafetyGuard,
+        binary_path: Path | None = None,
+        model: str | None = None,
+        timeout_s: float = 120.0,
+    ) -> None:
+        self.lifecycle = lifecycle
+        self.safety = safety
+        self._binary = binary_path if binary_path is not None else discover_opencode_binary()
+        self._model = model or self.default_model
+        self._timeout_s = timeout_s
+        self._workspace_dir: Path | None = None
+        self._session_ids: dict[str, str] = {}
+        self._active_procs: dict[str, asyncio.subprocess.Process] = {}
+        self._event_queue: asyncio.Queue[RuntimeEvent] = asyncio.Queue()
+        self._initialized = False
+        self._last_error: str | None = None
+
+    def health(self) -> RuntimeHealth:
+        available = self._binary is not None and self._binary.is_file()
+        return RuntimeHealth(
+            runtime_id=self.runtime_id,
+            available=available,
+            configured=available,
+            status="ready" if available else "missing_binary",
+            default_model=self._model,
+            details={
+                "binary_path": str(self._binary) if self._binary else None,
+                "active_sessions": len(self._session_ids),
+                "last_error": self._last_error,
+            },
+        )
+
+    async def initialize(self) -> None:
+        if self._binary is None or not self._binary.is_file():
+            self._last_error = "opencode-cli.exe not found"
+            return
+        if self._workspace_dir is None:
+            self._workspace_dir = Path(tempfile.mkdtemp(prefix="oda-opencode-"))
+            # Initialize minimal isolated dir so OpenCode never touches global config or repo root.
+            if shutil.which("git"):
+                subprocess.run(
+                    ["git", "init", "-q"],
+                    cwd=str(self._workspace_dir),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                )
+        self._write_local_mcp_config()
+        self._initialized = True
+
+    def _write_local_mcp_config(self) -> None:
+        assert self._workspace_dir is not None
+        conn = self.lifecycle.connection
+        src_dir = str(Path(__file__).resolve().parents[2])
+        env_map: dict[str, str] = {
+            "ODA_AUTOMATION_ENABLED": "true" if self.safety.enabled else "false",
+            "PYTHONPATH": src_dir,
+        }
+        if conn is not None:
+            env_map.update(
+                {
+                    "ODA_NOCA_BASE_URL": conn.base_url,
+                    "ODA_NOCA_CA_FILE": str(conn.ca_file),
+                    "ODA_NOCA_TOKEN": conn.bearer_token,
+                }
+            )
+        config = {
+            "$schema": "https://opencode.ai/config.json",
+            "mcp": {
+                "open_desktop_ai_noca": {
+                    "type": "local",
+                    "command": [sys.executable, "-m", "open_desktop_ai.runtimes.mcp_server"],
+                    "environment": env_map,
+                    "enabled": True,
+                }
+            },
+        }
+        cfg_path = self._workspace_dir / "opencode.json"
+        cfg_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
+
+    async def execute(self, instruction: str, context: RuntimeContext) -> RuntimeResult:
+        t0 = time.perf_counter()
+        if self._binary is None or not self._binary.is_file():
+            return RuntimeResult(
+                ok=False,
+                task_id=context.task_id,
+                runtime_id=self.runtime_id,
+                model=context.model or self._model,
+                final_text="",
+                steps=0,
+                error="OpenCode CLI binary not found on this machine.",
+                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+
+        # Ensure persistent NOCA controller is warm before writing local MCP config.
+        self.lifecycle.ensure_started()
+        if not self._initialized or self._workspace_dir is None:
+            await self.initialize()
+        else:
+            self._write_local_mcp_config()
+
+        model = context.model or self._model
+        cmd = [
+            str(self._binary),
+            "run",
+            "--standalone",
+            "--auto",
+            "--model",
+            model,
+            "--format",
+            "json",
+        ]
+        prior_session = self._session_ids.get(context.session_id)
+        if prior_session:
+            cmd.extend(["--session", prior_session])
+        # Always archive ephemeral test/automation runs so global OpenCode history stays clean.
+        cmd.append("--archived")
+        cmd.append(instruction)
+
+        await self._event_queue.put(
+            RuntimeEvent(
+                task_id=context.task_id,
+                kind="status",
+                message=f"Starting OpenCode turn ({'resume' if prior_session else 'new session'})",
+                data={"model": model, "resumed": bool(prior_session)},
+            )
+        )
+
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            cwd=str(self._workspace_dir),
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        self._active_procs[context.task_id] = proc
+
+        actions: list[dict[str, Any]] = []
+        text_chunks: list[str] = []
+        steps = 0
+        cancelled = False
+
+        try:
+            assert proc.stdout is not None
+            deadline = time.monotonic() + self._timeout_s
+            while True:
+                if self.safety.stopped:
+                    cancelled = True
+                    proc.terminate()
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    proc.terminate()
+                    raise TimeoutError(f"OpenCode turn timed out after {self._timeout_s}s")
+                try:
+                    raw_line = await asyncio.wait_for(proc.stdout.readline(), timeout=min(remaining, 1.0))
+                except asyncio.TimeoutError:
+                    continue
+                if not raw_line:
+                    break
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line:
+                    continue
+                try:
+                    evt = json.loads(line)
+                except ValueError:
+                    text_chunks.append(line)
+                    continue
+
+                sid = evt.get("sessionID") or evt.get("session_id")
+                if isinstance(sid, str) and sid:
+                    self._session_ids[context.session_id] = sid
+
+                etype = str(evt.get("type") or "")
+                part = evt.get("part") if isinstance(evt.get("part"), dict) else {}
+                if etype == "step_start":
+                    steps += 1
+                    await self._event_queue.put(
+                        RuntimeEvent(task_id=context.task_id, kind="step", message=f"Step {steps}", data={"step": steps})
+                    )
+                elif etype == "tool_use":
+                    tool_name = str(part.get("tool") or evt.get("tool") or "unknown")
+                    actions.append({"tool": tool_name, "state": part.get("state", {})})
+                    await self._event_queue.put(
+                        RuntimeEvent(task_id=context.task_id, kind="tool_call", message=f"OpenCode called {tool_name}", data={"tool": tool_name})
+                    )
+                elif etype == "text":
+                    t = part.get("text")
+                    if isinstance(t, str) and t.strip():
+                        text_chunks.append(t.strip())
+                elif etype == "error":
+                    msg = str(evt.get("error") or part.get("text") or "OpenCode error")
+                    self._last_error = msg
+                    await self._event_queue.put(
+                        RuntimeEvent(task_id=context.task_id, kind="error", message=msg)
+                    )
+
+            rc = await proc.wait()
+            stderr_raw = (await proc.stderr.read()).decode("utf-8", errors="replace").strip() if proc.stderr else ""
+            if cancelled or self.safety.stopped:
+                return RuntimeResult(
+                    ok=False,
+                    task_id=context.task_id,
+                    runtime_id=self.runtime_id,
+                    model=model,
+                    final_text="\n".join(text_chunks).strip(),
+                    steps=steps,
+                    actions=actions,
+                    error="Cancelled by emergency stop or operator.",
+                    cancelled=True,
+                    elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+                )
+            ok = rc == 0
+            err = None if ok else (stderr_raw or f"OpenCode exited with code {rc}")
+            if err:
+                self._last_error = err[:400]
+            return RuntimeResult(
+                ok=ok,
+                task_id=context.task_id,
+                runtime_id=self.runtime_id,
+                model=model,
+                final_text="\n".join(text_chunks).strip(),
+                steps=steps,
+                actions=actions,
+                error=err,
+                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+        except Exception as exc:
+            self._last_error = str(exc)
+            return RuntimeResult(
+                ok=False,
+                task_id=context.task_id,
+                runtime_id=self.runtime_id,
+                model=model,
+                final_text="\n".join(text_chunks).strip(),
+                steps=steps,
+                actions=actions,
+                error=f"{type(exc).__name__}: {exc}",
+                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+        finally:
+            self._active_procs.pop(context.task_id, None)
+
+    async def stream_events(self) -> AsyncIterator[RuntimeEvent]:
+        while True:
+            event = await self._event_queue.get()
+            yield event
+
+    async def cancel(self, task_id: str) -> bool:
+        proc = self._active_procs.get(task_id)
+        if proc is None or proc.returncode is not None:
+            return False
+        proc.terminate()
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=3.0)
+        except asyncio.TimeoutError:
+            proc.kill()
+        return True
+
+    async def close(self) -> None:
+        for task_id in list(self._active_procs):
+            await self.cancel(task_id)
+        if self._workspace_dir is not None:
+            shutil.rmtree(self._workspace_dir, ignore_errors=True)
+            self._workspace_dir = None
+        self._initialized = False

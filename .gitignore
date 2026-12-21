@@ -35,3 +35,9 @@ collab_mesh.db*
 
 # Ephemeral OpenCode local config (never commit secrets or local paths)
 opencode.local.json
+
+# Desktop frontend / Tauri build outputs
+desktop/node_modules/
+desktop/dist/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/

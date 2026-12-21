@@ -18,7 +18,12 @@ from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
-from open_desktop_ai.automation import NocaComputerClient, NocaControllerError
+from open_desktop_ai.automation import (
+    ApprovedAppLauncher,
+    NocaComputerClient,
+    NocaControllerError,
+    VerifiedTextEntry,
+)
 from open_desktop_ai.safety import SafetyError, SafetyGuard
 
 
@@ -44,14 +49,22 @@ def _build_runtime() -> tuple[SafetyGuard, NocaComputerClient]:
 def create_mcp_server(
     client: NocaComputerClient,
     guard: SafetyGuard,
+    *,
+    launcher: ApprovedAppLauncher | None = None,
+    text_entry: VerifiedTextEntry | None = None,
 ) -> FastMCP:
     """Create a FastMCP server bound to a SafetyGuard and NocaComputerClient."""
     mcp = FastMCP("open-desktop-ai-noca")
+    app_launcher = launcher or ApprovedAppLauncher(
+        safety=guard,
+        list_windows_fn=lambda: client.list_windows(limit=100).get("roots", []),
+    )
+    verifier = text_entry or VerifiedTextEntry(client_provider=lambda: client)
 
     def _safe_call(fn) -> dict[str, Any]:
         try:
             return {"ok": True, "data": fn()}
-        except (SafetyError, NocaControllerError, ValueError) as exc:
+        except (SafetyError, NocaControllerError, ValueError, FileNotFoundError) as exc:
             return {
                 "ok": False,
                 "error_type": type(exc).__name__,
@@ -62,6 +75,31 @@ def create_mcp_server(
     def desktop_health() -> dict[str, Any]:
         """Check NOCA computer controller readiness."""
         return _safe_call(client.health_ready)
+
+    @mcp.tool()
+    def desktop_launch_app(application: str, reuse_existing: bool = True) -> dict[str, Any]:
+        """Launch an approved Windows app ONLY (notepad, paint, calculator, explorer). No paths or shell commands."""
+        return _safe_call(lambda: app_launcher.launch(application, reuse_existing=reuse_existing).to_dict())
+
+    @mcp.tool()
+    def desktop_write_text(
+        root_id: str,
+        text: str,
+        expected_title: str | None = None,
+        replace: bool = False,
+    ) -> dict[str, Any]:
+        """Write text into a verified target window control and confirm via UIA readback."""
+        def _run():
+            res = verifier.enter_text(
+                root_id=root_id,
+                text=text,
+                expected_title_substr=expected_title,
+                replace=replace,
+            )
+            if not res.ok:
+                raise ValueError(res.error or "Text entry verification failed")
+            return res.to_dict()
+        return _safe_call(_run)
 
     @mcp.tool()
     def desktop_list_windows(app: str | None = None, limit: int = 50) -> dict[str, Any]:

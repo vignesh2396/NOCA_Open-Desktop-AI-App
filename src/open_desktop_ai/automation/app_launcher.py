@@ -1,0 +1,272 @@
+"""Strictly allowlisted Windows application launcher.
+
+Security guarantees:
+- Explicit allowlist ONLY: notepad, paint, calculator, explorer.
+- Resolves trusted absolute paths under %SystemRoot%\\System32 or %SystemRoot%.
+- Rejects arbitrary executable paths, command strings, shell metacharacters, and elevation.
+- Detects already-running matching windows to prevent unintended duplicate launches.
+- Passes through SafetyGuard('launch_app') before spawning any process.
+- Tracks launched PIDs so shutdown can cleanly release owned test apps when desired.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Mapping
+
+from open_desktop_ai.safety import DisallowedActionError, SafetyGuard
+
+
+@dataclass(frozen=True)
+class ApprovedAppSpec:
+    app_id: str
+    display_name: str
+    executable: str
+    window_title_hints: tuple[str, ...]
+    required_capability: str = "visual_observe"
+    supports_semantic: bool = True
+    relative_dirs: tuple[str, ...] = ("System32", "")
+
+
+APPROVED_APPS: dict[str, ApprovedAppSpec] = {
+    "notepad": ApprovedAppSpec(
+        app_id="notepad",
+        display_name="Notepad",
+        executable="notepad.exe",
+        window_title_hints=("notepad",),
+        required_capability="semantic_observe",
+        supports_semantic=True,
+    ),
+    "paint": ApprovedAppSpec(
+        app_id="paint",
+        display_name="Paint",
+        executable="mspaint.exe",
+        window_title_hints=("paint",),
+        required_capability="visual_observe",
+        supports_semantic=False,
+    ),
+    "calculator": ApprovedAppSpec(
+        app_id="calculator",
+        display_name="Calculator",
+        executable="calc.exe",
+        window_title_hints=("calculator",),
+        required_capability="semantic_observe",
+        supports_semantic=True,
+    ),
+    "explorer": ApprovedAppSpec(
+        app_id="explorer",
+        display_name="File Explorer",
+        executable="explorer.exe",
+        window_title_hints=("file explorer", "explorer"),
+        required_capability="visual_observe",
+        supports_semantic=True,
+    ),
+}
+
+_APP_ALIASES: dict[str, str] = {
+    "notepad": "notepad",
+    "notepad.exe": "notepad",
+    "paint": "paint",
+    "mspaint": "paint",
+    "mspaint.exe": "paint",
+    "microsoft paint": "paint",
+    "calc": "calculator",
+    "calc.exe": "calculator",
+    "calculator": "calculator",
+    "explorer": "explorer",
+    "explorer.exe": "explorer",
+    "file explorer": "explorer",
+}
+
+
+def resolve_approved_app(application: str) -> ApprovedAppSpec:
+    """Resolve an approved app identifier to its immutable spec or raise DisallowedActionError."""
+    if not isinstance(application, str) or not application.strip():
+        raise DisallowedActionError("Application identifier is required")
+    key = application.strip().lower()
+    # Reject anything resembling a path, flag, or shell string immediately.
+    if any(ch in key for ch in ("/", "\\", ";", "&", "|", "`", "$", "\n", "\r")):
+        raise DisallowedActionError(
+            f"Refusing non-allowlisted application string '{application}'. "
+            f"Approved IDs: {sorted(APPROVED_APPS)}"
+        )
+    app_id = _APP_ALIASES.get(key)
+    if app_id is None:
+        raise DisallowedActionError(
+            f"Application '{application}' is not in the approved allowlist: {sorted(APPROVED_APPS)}"
+        )
+    return APPROVED_APPS[app_id]
+
+
+def resolve_trusted_executable(spec: ApprovedAppSpec) -> Path:
+    """Resolve an approved executable to its trusted Windows system path."""
+    sys_root = Path(os.environ.get("SystemRoot") or r"C:\Windows")
+    for rel in spec.relative_dirs:
+        candidate = (sys_root / rel / spec.executable) if rel else (sys_root / spec.executable)
+        if candidate.is_file():
+            return candidate
+    # Last resort for Store-alias stubs inside WindowsApps on Windows 11.
+    local_alias = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WindowsApps" / spec.executable
+    if local_alias.is_file():
+        return local_alias
+    raise FileNotFoundError(f"Approved executable '{spec.executable}' not found in trusted system locations")
+
+
+@dataclass(frozen=True)
+class LaunchResult:
+    ok: bool
+    app_id: str
+    display_name: str
+    executable: str
+    reused_existing: bool
+    pid: int | None
+    root_id: str | None
+    window_title: str | None
+    capabilities: list[str]
+    launch_ms: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "ok": self.ok,
+            "app_id": self.app_id,
+            "display_name": self.display_name,
+            "executable": self.executable,
+            "reused_existing": self.reused_existing,
+            "pid": self.pid,
+            "root_id": self.root_id,
+            "window_title": self.window_title,
+            "capabilities": self.capabilities,
+            "launch_ms": round(self.launch_ms, 2),
+        }
+
+
+def find_matching_window(
+    roots: list[Mapping[str, Any]],
+    spec: ApprovedAppSpec,
+    *,
+    required_capability: str | None = None,
+) -> Mapping[str, Any] | None:
+    """Match an observed window root to an approved app spec by title/app metadata."""
+    cap_needed = required_capability
+    for root in roots:
+        title = str(root.get("title") or root.get("name") or "").lower()
+        app_name = str(root.get("app") or root.get("process_name") or "").lower()
+        caps = set(root.get("capabilities") or [])
+        if cap_needed and cap_needed not in caps:
+            continue
+        exe_stem = spec.executable.removesuffix(".exe").lower()
+        if exe_stem in app_name or any(hint in title for hint in spec.window_title_hints):
+            return root
+    return None
+
+
+class ApprovedAppLauncher:
+    """Launches approved Windows applications safely and verifies window readiness via NOCA."""
+
+    def __init__(
+        self,
+        *,
+        safety: SafetyGuard,
+        list_windows_fn: Callable[[], list[Mapping[str, Any]]],
+        popen_fn: Callable[..., subprocess.Popen[Any]] = subprocess.Popen,
+        path_resolver: Callable[[ApprovedAppSpec], Path] = resolve_trusted_executable,
+        wait_timeout_s: float = 12.0,
+        poll_interval_s: float = 0.25,
+    ) -> None:
+        self.safety = safety
+        self._list_windows = list_windows_fn
+        self._popen = popen_fn
+        self._path_resolver = path_resolver
+        self._wait_timeout_s = wait_timeout_s
+        self._poll_interval_s = poll_interval_s
+        self._owned_pids: list[int] = []
+
+    @property
+    def allowlist(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "app_id": spec.app_id,
+                "display_name": spec.display_name,
+                "executable": spec.executable,
+            }
+            for spec in APPROVED_APPS.values()
+        ]
+
+    def launch(
+        self,
+        application: str,
+        *,
+        reuse_existing: bool = True,
+        wait_for_window: bool = True,
+    ) -> LaunchResult:
+        """Validate allowlist, pass SafetyGuard, reuse or launch app, and confirm window exists."""
+        spec = resolve_approved_app(application)
+        self.safety.check_action(
+            "launch_app",
+            details={"application": spec.app_id, "executable": spec.executable, "reuse_existing": reuse_existing},
+        )
+        t0 = time.perf_counter()
+
+        # Check already-running windows first to prevent unintended duplicate launches.
+        if reuse_existing:
+            existing = find_matching_window(self._list_windows(), spec, required_capability=spec.required_capability)
+            if existing is None:
+                existing = find_matching_window(self._list_windows(), spec)
+            if existing is not None:
+                return LaunchResult(
+                    ok=True,
+                    app_id=spec.app_id,
+                    display_name=spec.display_name,
+                    executable=spec.executable,
+                    reused_existing=True,
+                    pid=existing.get("pid") if isinstance(existing.get("pid"), int) else None,
+                    root_id=str(existing["root_id"]) if existing.get("root_id") else None,
+                    window_title=str(existing.get("title") or existing.get("name") or "") or None,
+                    capabilities=list(existing.get("capabilities") or []),
+                    launch_ms=(time.perf_counter() - t0) * 1000.0,
+                )
+
+        exe_path = self._path_resolver(spec)
+        # Never invoke a shell, never pass model-supplied arguments, never elevate.
+        proc = self._popen(
+            [str(exe_path)],
+            shell=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        pid = getattr(proc, "pid", None)
+        if isinstance(pid, int):
+            self._owned_pids.append(pid)
+
+        matched: Mapping[str, Any] | None = None
+        if wait_for_window:
+            deadline = time.monotonic() + self._wait_timeout_s
+            while time.monotonic() < deadline:
+                if self.safety.stopped:
+                    break
+                roots = self._list_windows()
+                matched = find_matching_window(roots, spec, required_capability=spec.required_capability)
+                if matched is None:
+                    matched = find_matching_window(roots, spec)
+                if matched is not None:
+                    break
+                time.sleep(self._poll_interval_s)
+
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        return LaunchResult(
+            ok=matched is not None or not wait_for_window,
+            app_id=spec.app_id,
+            display_name=spec.display_name,
+            executable=spec.executable,
+            reused_existing=False,
+            pid=pid if isinstance(pid, int) else None,
+            root_id=str(matched["root_id"]) if matched and matched.get("root_id") else None,
+            window_title=str(matched.get("title") or matched.get("name") or "") if matched else None,
+            capabilities=list(matched.get("capabilities") or []) if matched else [],
+            launch_ms=elapsed_ms,
+        )

@@ -1,0 +1,147 @@
+"""Launch Open Desktop AI as a standalone Windows desktop application.
+
+Starts the authenticated, loopback-only Python host (127.0.0.1 + random session token)
+serving the compiled React/TypeScript UI (`desktop/dist`), opens either:
+  1. The compiled Tauri 2 native executable (`desktop/src-tauri/target/release/open-desktop-ai.exe`)
+     if present, OR
+  2. A standalone chromeless Microsoft Edge WebView/App window (`--app=...`, no tabs/address bar)
+     using an isolated temporary user profile.
+
+Closing the desktop window cleanly shuts down the host, global hotkey, and owned NOCA controller.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import uvicorn
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT / "src"))
+
+from open_desktop_ai.host import OpenDesktopHost
+
+
+def _pick_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _find_edge_binary() -> Path | None:
+    candidates = [
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+        / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+        / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+    ]
+    for p in candidates:
+        if p.is_file():
+            return p
+    found = shutil.which("msedge")
+    return Path(found) if found else None
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Launch Open Desktop AI standalone desktop app")
+    parser.add_argument("--no-window", action="store_true", help="Run host backend only")
+    parser.add_argument("--auto-start-noca", action="store_true", help="Start NOCA controller on launch")
+    parser.add_argument("--port", type=int, default=0, help="Loopback port (0 = ephemeral)")
+    parser.add_argument("--print-url-file", type=Path, default=None, help="Write authenticated URL to a private temp file")
+    args = parser.parse_args()
+
+    dist_dir = REPO_ROOT / "desktop" / "dist"
+    if not (dist_dir / "index.html").is_file():
+        print(f"UI build missing at {dist_dir}. Run: npm --prefix desktop run build", file=sys.stderr)
+        return 1
+
+    port = args.port or _pick_free_port()
+    host = OpenDesktopHost(
+        static_dir=dist_dir,
+        enable_hotkey=True,
+        auto_start_controller=args.auto_start_noca,
+    )
+    app = host.build_app()
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(config)
+    server_thread = threading.Thread(target=server.run, name="oda-host-uvicorn", daemon=True)
+    server_thread.start()
+
+    # Wait for loopback server readiness.
+    import httpx
+    deadline = time.monotonic() + 10.0
+    base_url = f"http://127.0.0.1:{port}"
+    while time.monotonic() < deadline:
+        try:
+            if httpx.get(f"{base_url}/api/ping", timeout=1.0).status_code == 200:
+                break
+        except httpx.HTTPError:
+            time.sleep(0.1)
+
+    launch_url = f"{base_url}/#token={host.session_token}"
+    if args.print_url_file is not None:
+        args.print_url_file.write_text(launch_url, encoding="utf-8")
+
+    print(f"Open Desktop AI host running on {base_url} (loopback only)")
+
+    if args.no_window:
+        try:
+            while server_thread.is_alive():
+                time.sleep(0.5)
+        except KeyboardInterrupt:
+            pass
+        server.should_exit = True
+        server_thread.join(timeout=8.0)
+        return 0
+
+    edge = _find_edge_binary()
+    tauri_exe = REPO_ROOT / "desktop" / "src-tauri" / "target" / "release" / "open-desktop-ai.exe"
+    profile_dir: Path | None = None
+
+    try:
+        if tauri_exe.is_file():
+            env = os.environ.copy()
+            env["ODA_HOST_URL"] = base_url
+            env["ODA_SESSION_TOKEN"] = host.session_token
+            proc = subprocess.Popen([str(tauri_exe)], env=env)
+            proc.wait()
+        elif edge is not None:
+            profile_dir = Path(tempfile.mkdtemp(prefix="oda-ui-"))
+            proc = subprocess.Popen(
+                [
+                    str(edge),
+                    f"--app={launch_url}",
+                    f"--user-data-dir={profile_dir}",
+                    "--window-size=1280,820",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    "--disable-extensions",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            proc.wait()
+        else:
+            print("Neither compiled Tauri binary nor Microsoft Edge found.", file=sys.stderr)
+            return 1
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.should_exit = True
+        server_thread.join(timeout=10.0)
+        if profile_dir is not None:
+            shutil.rmtree(profile_dir, ignore_errors=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

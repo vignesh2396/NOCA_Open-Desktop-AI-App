@@ -36,6 +36,7 @@ ALLOWED_OBSERVE_ACTIONS = frozenset(
 
 ALLOWED_MUTATE_ACTIONS = frozenset(
     {
+        "launch_app",
         "mouse_move",
         "mouse_click",
         "mouse_drag",

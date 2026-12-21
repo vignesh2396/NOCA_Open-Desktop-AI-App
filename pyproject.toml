@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "open-desktop-ai"
-version = "0.1.0"
-description = "Windows-first, open-core desktop AI assistant foundation built on NVIDIA NOCA controllers."
+version = "0.2.0"
+description = "Windows-first, open-core desktop AI assistant built on NVIDIA NOCA controllers."
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "Apache-2.0" }
@@ -18,6 +18,11 @@ dependencies = [
 [project.optional-dependencies]
 mcp = [
     "mcp>=1.0.0",
+]
+host = [
+    "fastapi>=0.115.0",
+    "uvicorn>=0.32.0",
+    "pywin32>=308; sys_platform == 'win32'",
 ]
 dev = [
     "pytest>=8.0.0",
