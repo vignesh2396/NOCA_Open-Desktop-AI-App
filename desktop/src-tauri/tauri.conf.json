@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Open Desktop AI",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "identifier": "ai.opendesktop.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -40,10 +40,22 @@
     "resources": {
       "resources/oda-host": "oda-host"
     },
+    "createUpdaterArtifacts": true,
     "windows": {
       "nsis": {
         "installMode": "currentUser",
         "displayLanguageSelector": false
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk2RjI3Njc5QzA2MzJFNzgKUldSNExtUEFlWGJ5bGtVNHdIdGN0RGpOek51UWVZR0xXNG12dFNsQTZ1SmduK3h2ajRlV3k4S2UK",
+      "endpoints": [
+        "https://github.com/vignesh2396/NOCA_Open-Desktop-AI-App/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

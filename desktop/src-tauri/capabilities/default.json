@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Minimal capability for Open Desktop AI (no shell or filesystem plugin granted).",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "updater:default", "process:allow-restart"]
 }

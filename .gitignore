@@ -44,3 +44,6 @@ desktop/src-tauri/gen/
 
 # Staged frozen sidecar (built by scripts/build_sidecar.py)
 desktop/src-tauri/resources/oda-host/
+
+# Separate target dir used for signed/updater builds
+desktop/src-tauri/target-verify/

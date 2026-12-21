@@ -1,6 +1,6 @@
 [package]
 name = "open-desktop-ai"
-version = "0.2.0"
+version = "0.2.1"
 description = "Open Desktop AI — Standalone Windows Desktop Assistant"
 edition = "2021"
 
@@ -25,3 +25,5 @@ serde_json = "1"
 rand = "0.10.5"
 tauri-plugin-dialog = "2.9.0"
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+tauri-plugin-updater = "2.14.1"
+tauri-plugin-process = "2.4.0"

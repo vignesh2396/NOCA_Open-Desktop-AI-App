@@ -8,6 +8,7 @@ import {
   type StatusPayload,
   type TaskItem,
 } from "./api";
+import { checkForUpdate, getCurrentVersion, installUpdate, isTauri, type UpdateInfo } from "./updates";
 
 type Screen = "home" | "execution" | "providers" | "permissions" | "settings" | "activity";
 
@@ -59,6 +60,12 @@ export default function App() {
   const [hotkeyDraft, setHotkeyDraft] = useState("Ctrl+Alt+Shift+F12");
   const [voiceBusy, setVoiceBusy] = useState(false);
 
+  // Application updates (Tauri only)
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [currentVersion, setCurrentVersion] = useState<string | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const [updatePct, setUpdatePct] = useState<number | null>(null);
+
   const refreshAll = useCallback(async () => {
     try {
       const [st, tk, ap, prov, act] = await Promise.all([
@@ -103,6 +110,38 @@ export default function App() {
     })();
     return () => cleanup?.();
   }, [refreshAll]);
+
+  // Check for updates quietly on launch; failures must never block the app.
+  useEffect(() => {
+    void getCurrentVersion().then(setCurrentVersion).catch(() => {});
+    void checkForUpdate()
+      .then(setUpdateInfo)
+      .catch(() => {});
+  }, []);
+
+  async function handleInstallUpdate() {
+    setError(null);
+    setUpdating(true);
+    setUpdatePct(null);
+    try {
+      await installUpdate(setUpdatePct);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setUpdating(false);
+    }
+  }
+
+  async function handleCheckForUpdates() {
+    setError(null);
+    setNotice(null);
+    try {
+      const info = await checkForUpdate();
+      setUpdateInfo(info);
+      setNotice(info ? `Update v${info.version} is available.` : "You are running the latest version.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
 
   const activeTask = tasks.find((t) => t.status === "running") || tasks[0] || null;
   const pendingApprovals = approvals.filter((a) => a.status === "pending");
@@ -333,6 +372,24 @@ export default function App() {
             <button className="btn" style={{ marginLeft: 10, padding: "2px 8px" }} onClick={() => setNotice(null)}>
               Dismiss
             </button>
+          </div>
+        )}
+        {updateInfo && (
+          <div className="alert info row" style={{ justifyContent: "space-between" }}>
+            <span>
+              Update <strong>v{updateInfo.version}</strong> is available
+              {currentVersion ? ` (you have v${currentVersion})` : ""}.
+              {updateInfo.notes ? ` ${updateInfo.notes}` : ""}
+            </span>
+            <span className="row">
+              {updating && updatePct !== null ? <span>{updatePct}%</span> : null}
+              <button className="btn btn-primary" disabled={updating} onClick={handleInstallUpdate}>
+                {updating ? "Updating…" : "Restart & Update"}
+              </button>
+              <button className="btn" disabled={updating} onClick={() => setUpdateInfo(null)}>
+                Later
+              </button>
+            </span>
           </div>
         )}
         {pendingApprovals.length > 0 && screen !== "permissions" && (
@@ -753,6 +810,23 @@ export default function App() {
                 </div>
               </div>
             </div>
+
+            {isTauri() && (
+              <div className="card">
+                <div className="card-title">
+                  <span>Application Updates</span>
+                  <span className={`badge ${updateInfo ? "amber" : "green"}`}>
+                    {updateInfo ? `v${updateInfo.version} available` : "Up to date"}
+                  </span>
+                </div>
+                <div className="row" style={{ justifyContent: "space-between" }}>
+                  <div style={{ fontSize: 12.5, color: "var(--muted)" }}>
+                    Current version: <span className="mono">{currentVersion || "unknown"}</span> · Updates come from GitHub Releases and are signature-verified before install.
+                  </div>
+                  <button className="btn" onClick={handleCheckForUpdates}>Check Now</button>
+                </div>
+              </div>
+            )}
 
             <div className="card">
               <div className="card-title">

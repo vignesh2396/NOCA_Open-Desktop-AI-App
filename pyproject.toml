@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "open-desktop-ai"
-version = "0.2.0"
+version = "0.2.1"
 description = "Windows-first, open-core desktop AI assistant built on NVIDIA NOCA controllers."
 readme = "README.md"
 requires-python = ">=3.12"
