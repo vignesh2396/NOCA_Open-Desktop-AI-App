@@ -83,6 +83,29 @@ export type AuditItem = {
   details: Record<string, unknown>;
 };
 
+export type VoiceStatus = {
+  state: "idle" | "listening" | "transcribing" | "executing" | "speaking" | "interrupted" | "error";
+  recording: boolean;
+  speaking: boolean;
+  last_transcript: string;
+  last_error: string | null;
+  last_latency_ms: number | null;
+  tts_mode: "auto" | "openai" | "windows_sapi" | "off";
+  speak_responses: boolean;
+  stt_available: boolean;
+  stt_provider: string;
+  cloud_tts_available: boolean;
+  local_tts_available: boolean;
+  devices: {
+    available: boolean;
+    default_input: string | null;
+    default_output: string | null;
+    input_count: number;
+    output_count: number;
+    error: string | null;
+  };
+};
+
 export type StatusPayload = {
   app: string;
   version: string;
@@ -100,6 +123,7 @@ export type StatusPayload = {
     error: string | null;
     last_triggered_at: number | null;
   };
+  voice?: VoiceStatus;
   runtimes: RuntimeHealth[];
   credentials: CredentialMeta[];
   pending_approvals: number;
@@ -210,6 +234,24 @@ export const api = {
   getActivity: () => req<{ events: HostEventItem[]; audit: AuditItem[]; tasks: TaskItem[] }>("/api/activity"),
   updateSettings: (payload: { allow_background_screen_monitoring?: boolean; default_runtime?: string; hotkey?: string }) =>
     req<{ ok: boolean }>("/api/settings", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  voiceStart: () => req<{ ok: boolean; voice: VoiceStatus }>("/api/voice/start", { method: "POST" }),
+  voiceStopAndRun: (runtime_id: string, session_id: string) =>
+    req<{ ok: boolean; transcription: { ok: boolean; text: string; error?: string }; task?: TaskItem }>("/api/voice/stop-and-run", {
+      method: "POST",
+      body: JSON.stringify({ runtime_id, session_id }),
+    }),
+  voiceCancel: () => req<{ ok: boolean; voice: VoiceStatus }>("/api/voice/cancel", { method: "POST" }),
+  voiceStopSpeaking: () => req<{ ok: boolean; voice: VoiceStatus }>("/api/voice/stop-speaking", { method: "POST" }),
+  voiceSpeak: (text: string) =>
+    req<{ ok: boolean; spoke: boolean; provider: string; error?: string }>("/api/voice/speak", {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+  voiceUpdateSettings: (payload: { tts_mode?: string; speak_responses?: boolean }) =>
+    req<{ ok: boolean; voice: VoiceStatus }>("/api/voice/settings", {
       method: "PUT",
       body: JSON.stringify(payload),
     }),

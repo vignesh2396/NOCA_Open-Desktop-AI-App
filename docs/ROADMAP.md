@@ -1,23 +1,30 @@
 # Open Desktop AI — Roadmap
 
-## Batch 1 (Current): NOCA Evaluation, Integration & Windows POC
-- Upstream evaluation of NVIDIA NOCA (`v0.0.1` / `ccf20b80fa8633a611d3690a40a612aca763dc09`)
-- Windows compatibility & licensing review
-- Loopback TLS + SHA-256 scoped controller host (`computer_controller.exe`)
-- SafetyGuard (enable/disable, emergency stop, allowlist, approvals, secret redaction)
-- Restricted MCP server adapter for OpenCode
-- Real Windows acceptance tests (Notepad, Paint, Observation, Interruption, Error Recovery)
+Free, open-source (Apache-2.0), Windows-first personal AI desktop assistant powered by OpenCode or optional cloud BYOK APIs and verified NVIDIA NOCA controllers. No enterprise SSO, RBAC, multi-tenant servers, Docker, WSL2, or local LLM requirements.
 
-## Batch 2: Desktop Shell & Cloud AI Runtime
-- Evaluate and scaffold **Tauri + React** standalone Windows shell (installing Rust/cargo toolchain)
-- OS keychain credential storage (Windows Credential Manager via `keyring`) for BYOK API keys
-- Direct provider adapters: OpenAI, Anthropic, Google Gemini (plus enterprise Azure OpenAI, Amazon Bedrock, Google Vertex AI)
-- Interactive human-in-the-loop approval overlay and global hardware emergency-stop hotkey (`Ctrl+Shift+Esc` / configurable)
-- Evidence-based step verification & task audit journal (inspired by NOCA's orchestrator/assessor design)
+## Completed
+- **Batch 1:** NOCA `v0.0.1` evaluation, Ed25519 manifest check, loopback TLS + SHA-256 scoped token controller host, `SafetyGuard`, restricted MCP server, live Notepad/Paint/OpenCode verification.
+- **Batch 2:** Persistent `ControllerLifecycleManager`, `ApprovedAppLauncher`, UIA-verified `VerifiedTextEntry`, `CredentialVault` (Windows Credential Manager / DPAPI), SHA-256 digest-bound `ApprovalManager`, `GlobalStopHotkey` (`Ctrl+Alt+Shift+F12`), `AgentRuntime` + mandatory `ActionDispatcher` (OpenCode, OpenAI, Anthropic, Gemini), loopback FastAPI host, React + TypeScript UI (6 screens).
 
-## Batch 3: Real-Time Experience & Clean Packaging
-- Real-time voice input/output pipeline with barge-in / mid-task interruption
-- Streaming screen understanding with explicit user privacy toggles (never silent background capture)
-- Evaluate `browser_controller` (CDP) integration with explicit Chromium provisioning
-- Resolve upstream GPLv3+ transitive dependencies (`pyautogui`/`MouseInfo`/`pymsgbox`) by building a minimal signed Apache-2.0 computer controller if NVIDIA has not resolved them upstream
-- Windows installer & code-signing pipeline
+## Batch 3 (Current): Usable Native Desktop App + Voice
+- Install Rust toolchain + compile native **Tauri 2** Windows executable (`open-desktop-ai.exe`)
+- Apache-2.0 `LICENSE` file at repository root
+- Cloud speech-to-text (`OpenAIWhisperSTT`) + cloud TTS (`OpenAITTS`) + offline zero-key Windows SAPI fallback (`WindowsSapiTTS`)
+- Push-to-talk audio recording (`sounddevice`) and instant voice/TTS interruption tied to `SafetyGuard` & `Ctrl+Alt+Shift+F12`
+- Voice-to-OpenCode/NOCA workflow integrated across backend endpoints and Desktop UI (6 screens)
+
+## Batch 4: Faster & Smarter Computer Interaction
+- Faster screenshot capture / observation benchmarks (DXGI Desktop Duplication evaluation vs GDI)
+- Fewer unnecessary model calls and faster OpenCode startup/session reuse
+- Browser automation via NOCA `browser_controller` or Playwright (e.g., Chrome search → summarize → save to Notepad)
+- Multi-application workflows and smarter recovery from failed actions
+
+## Batch 5: Multi-PC Support & GitHub Sharing
+- Simple Windows installer and portable build evaluation
+- First-run setup wizard (OpenCode detection, optional BYOK provider keys stored per-machine, NOCA setup script)
+- GitHub-friendly docs and automated CI build/test workflows
+
+## Batch 6: Daily-Use Personal Assistant Capabilities
+- Continuous voice conversation & better barge-in / correction
+- Reusable workflows, task history, multi-monitor support, custom shortcuts, and context-aware desktop interaction
+- Optional future local-model support

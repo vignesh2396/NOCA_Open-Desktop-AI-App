@@ -2,7 +2,7 @@
 
 Windows-first, open-core, cloud-first desktop AI assistant built on top of pinned, cryptographically verified **NVIDIA NOCA** Windows controller binaries (`v0.0.1`), with zero WSL2, Docker, or local LLM requirements.
 
-> **Status:** Batch 2 Complete (Development Build — commercial redistribution remains **BLOCKED** pending minimal clean controller build and binary SBOM; see [`docs/LICENSING_AUDIT.md`](docs/LICENSING_AUDIT.md)).
+> **Status:** Batch 3 Complete — Free, open-source (**Apache-2.0**) personal Windows AI desktop assistant with a compiled native **Tauri 2** executable (`desktop/src-tauri/target/release/open-desktop-ai.exe`), push-to-talk **voice I/O** (OpenAI cloud STT/TTS + offline Windows SAPI fallback), **OpenCode** integration, and verified **NVIDIA NOCA** desktop control. Third-party NOCA binaries are kept out of Git and fetched separately via `scripts/setup_noca_controllers.py`.
 
 ## Project Structure
 
@@ -15,7 +15,8 @@ Open-Desktop-AI/
     src/                         # Home, Execution, AI Providers, Permissions, Settings, Activity
     src-tauri/                   # Tauri 2 Rust shell (requires Rust + MSVC Build Tools to compile native .exe)
   docs/
-    BATCH2_REPORT.md             # Full Batch 2 execution report & test matrix
+    BATCH3_REPORT.md             # Batch 3 execution report (native Tauri 2 build + voice)
+    BATCH2_REPORT.md             # Batch 2 execution report & acceptance matrix
     LICENSING_AUDIT.md           # Verified 124-package CSV audit & redistribution gate
     NOCA_EVALUATION.md
     WINDOWS_COMPATIBILITY.md
@@ -71,12 +72,23 @@ python scripts/launch_desktop_app.py --auto-start-noca
 python scripts/run_batch2_acceptance.py
 ```
 
-## Native Tauri 2 Packaging Prerequisite
+## Launch Native Windows App
 
-The Tauri 2 Rust project is scaffolded under `desktop/src-tauri/` with minimal capabilities and loopback CSP. Compiling a standalone `open-desktop-ai.exe` installer requires installing **Rust (`rustup` / `rustc` / `cargo`)** and **Visual Studio C++ Build Tools (`cl.exe` / `link.exe`)**. Until then, `scripts/launch_desktop_app.py` launches the exact same compiled React UI in a chromeless standalone Microsoft Edge `--app` window backed by the authenticated loopback Python host.
+```powershell
+# Runs the compiled Tauri 2 desktop app (open-desktop-ai.exe) with the authenticated loopback host
+python scripts/launch_desktop_app.py --auto-start-noca
+```
+
+To rebuild the native Tauri 2 executable after UI changes:
+
+```powershell
+npm --prefix desktop run build
+cargo build --release --manifest-path desktop/src-tauri/Cargo.toml
+```
 
 ## Key Architecture Decisions
 
-- **NOCA `computer_controller.exe` (`v0.0.1`):** **ADOPT** (persistent warm loopback HTTPS process, verified via Ed25519 manifest signature — no NOCA source code copied into this repo).
-- **Mandatory `ActionDispatcher`:** No AI runtime (OpenCode, OpenAI, Anthropic, Gemini) can bypass `SafetyGuard` or execute shell commands.
-- **Commercial Redistribution:** **BLOCKED** pending clean minimal controller build stripping GPLv3+ (`MouseInfo`, `PyMsgBox`) and LGPL (`paramiko`) dependencies. See [`docs/LICENSING_AUDIT.md`](docs/LICENSING_AUDIT.md).
+- **NOCA `computer_controller.exe` (`v0.0.1`):** **ADOPT** (persistent warm loopback HTTPS process, verified via Ed25519 manifest signature — no NOCA source code or binaries committed to Git).
+- **Mandatory `ActionDispatcher`:** No AI runtime (OpenCode, OpenAI, Anthropic, Gemini) or voice command can bypass `SafetyGuard` or execute shell commands.
+- **Voice:** Cloud STT/TTS uses optional BYOK OpenAI credentials (stored in Windows Credential Manager); offline zero-key Windows SAPI TTS works out of the box. Text commands and OpenCode never require a speech API key.
+- **Open-Source License:** Apache-2.0 for original Open Desktop AI code ([`LICENSE`](LICENSE)). Third-party attribution and redistribution notes live in [`LICENSE_DECISIONS.md`](LICENSE_DECISIONS.md) and [`docs/LICENSING_AUDIT.md`](docs/LICENSING_AUDIT.md).

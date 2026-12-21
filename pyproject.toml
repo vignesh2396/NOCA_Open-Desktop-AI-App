@@ -24,6 +24,10 @@ host = [
     "uvicorn>=0.32.0",
     "pywin32>=308; sys_platform == 'win32'",
 ]
+voice = [
+    "sounddevice>=0.4.6",
+    "numpy>=1.26.0",
+]
 dev = [
     "pytest>=8.0.0",
     "Pillow>=10.0.0",

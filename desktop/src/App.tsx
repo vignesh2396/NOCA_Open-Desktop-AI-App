@@ -57,6 +57,7 @@ export default function App() {
 
   // Settings draft
   const [hotkeyDraft, setHotkeyDraft] = useState("Ctrl+Alt+Shift+F12");
+  const [voiceBusy, setVoiceBusy] = useState(false);
 
   const refreshAll = useCallback(async () => {
     try {
@@ -92,7 +93,7 @@ export default function App() {
         await refreshAll();
         cleanup = api.subscribeEvents((evt) => {
           setEvents((prev) => [evt, ...prev].slice(0, 120));
-          if (["lifecycle", "approval", "task_started", "task_finished", "emergency_stop", "safety", "provider"].includes(evt.kind)) {
+          if (["lifecycle", "approval", "task_started", "task_finished", "emergency_stop", "safety", "provider", "voice"].includes(evt.kind)) {
             void refreshAll();
           }
         });
@@ -198,6 +199,32 @@ export default function App() {
     }
   }
 
+  async function handleVoiceToggle() {
+    if (!status) return;
+    setError(null);
+    setNotice(null);
+    setVoiceBusy(true);
+    try {
+      if (status.voice?.recording) {
+        const res = await api.voiceStopAndRun(runtimeId, status.default_session_id);
+        if (!res.ok) {
+          setError(res.transcription.error || "Voice recognition failed.");
+        } else {
+          setNotice(`Voice command heard: "${res.transcription.text}"`);
+          setScreen("execution");
+        }
+      } else {
+        await api.voiceStart();
+        setNotice("Listening… click 'Stop & Send' when finished speaking.");
+      }
+      await refreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setVoiceBusy(false);
+    }
+  }
+
   const navItems: { id: Screen; label: string; badge?: number }[] = [
     { id: "home", label: "Home" },
     { id: "execution", label: "Execution" },
@@ -215,7 +242,7 @@ export default function App() {
         <div className="brand">
           <span className="brand-dot" />
           <span>Open Desktop AI</span>
-          <span className="brand-sub">Batch 2 · Dev</span>
+          <span className="brand-sub">Batch 3 · Open Source</span>
         </div>
         <div className="topbar-right">
           <span className={`badge ${STATE_BADGE[lcState] || "gray"}`}>
@@ -346,6 +373,23 @@ export default function App() {
                   </button>
                 </div>
                 <div className="row">
+                  <button
+                    className={`btn ${status?.voice?.recording ? "btn-danger" : ""}`}
+                    disabled={voiceBusy || !!status?.safety.stopped}
+                    onClick={handleVoiceToggle}
+                  >
+                    {status?.voice?.recording ? "Stop & Send Voice" : "Push to Talk"}
+                  </button>
+                  {status?.voice?.recording && (
+                    <button className="btn" onClick={async () => { await api.voiceCancel(); await refreshAll(); }}>
+                      Cancel Mic
+                    </button>
+                  )}
+                  {status?.voice?.speaking && (
+                    <button className="btn btn-danger" onClick={async () => { await api.voiceStopSpeaking(); await refreshAll(); }}>
+                      Stop Voice
+                    </button>
+                  )}
                   {activeTask?.status === "running" && (
                     <button className="btn btn-danger" onClick={() => api.cancelTask(activeTask.task_id)}>
                       Cancel Active
@@ -360,6 +404,16 @@ export default function App() {
                   </button>
                 </div>
               </div>
+              {status?.voice && (
+                <div style={{ marginTop: 10, fontSize: 12, color: "var(--muted)", display: "flex", justifyContent: "space-between", gap: 12 }}>
+                  <span>
+                    Voice: <strong style={{ color: status.voice.recording ? "var(--red)" : status.voice.speaking ? "var(--accent)" : "var(--text)" }}>{status.voice.state.toUpperCase()}</strong>
+                    {status.voice.last_transcript ? <> · Last heard: “{status.voice.last_transcript}”</> : null}
+                    {!status.voice.stt_available ? <> · Add OpenAI key for cloud STT (text &amp; OpenCode work without it)</> : null}
+                  </span>
+                  <span>TTS: {status.voice.tts_mode}</span>
+                </div>
+              )}
             </div>
 
             <div className="card">
@@ -642,6 +696,58 @@ export default function App() {
                 <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 8 }}>
                   Status: {status?.hotkey.registered ? "Registered" : status?.hotkey.conflict ? "Conflict detected!" : status?.hotkey.error || "Inactive"}
                 </div>
+              </div>
+            </div>
+
+            <div className="card">
+              <div className="card-title">
+                <span>Voice Input &amp; Speech Responses</span>
+                <span className={`badge ${status?.voice?.devices.available ? "green" : "amber"}`}>
+                  {status?.voice?.devices.available ? "Audio Ready" : "No Audio Device"}
+                </span>
+              </div>
+              <div className="grid-2">
+                <div>
+                  <div className="stat-label" style={{ marginBottom: 6 }}>Speech Output (TTS) Mode</div>
+                  <select
+                    value={status?.voice?.tts_mode || "auto"}
+                    onChange={async (e) => {
+                      await api.voiceUpdateSettings({ tts_mode: e.target.value });
+                      await refreshAll();
+                    }}
+                  >
+                    <option value="auto">Auto (OpenAI Cloud → Windows SAPI Offline)</option>
+                    <option value="windows_sapi">Windows SAPI Offline (No API Key)</option>
+                    <option value="openai">OpenAI Cloud TTS</option>
+                    <option value="off">Off (Text Only)</option>
+                  </select>
+                </div>
+                <div className="row" style={{ alignItems: "flex-end", justifyContent: "space-between" }}>
+                  <button
+                    className={`btn ${status?.voice?.speak_responses ? "btn-success" : ""}`}
+                    onClick={async () => {
+                      await api.voiceUpdateSettings({ speak_responses: !status?.voice?.speak_responses });
+                      await refreshAll();
+                    }}
+                  >
+                    Speak Replies: {status?.voice?.speak_responses ? "On" : "Off"}
+                  </button>
+                  <button
+                    className="btn"
+                    onClick={async () => {
+                      const r = await api.voiceSpeak("Open Desktop AI voice output is working.");
+                      if (!r.ok && r.error) setError(r.error);
+                      else setNotice(`Spoke test message via ${r.provider}.`);
+                    }}
+                  >
+                    Test Voice
+                  </button>
+                </div>
+              </div>
+              <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 10 }}>
+                Mic: {status?.voice?.devices.default_input || "—"} · Speaker: {status?.voice?.devices.default_output || "—"} ·
+                Cloud STT: {status?.voice?.stt_available ? "Ready (OpenAI key set)" : "Needs OpenAI API key (OpenCode login does not grant speech access)"} ·
+                Local TTS: {status?.voice?.local_tts_available ? "Windows SAPI Ready" : "Unavailable"}
               </div>
             </div>
           </>

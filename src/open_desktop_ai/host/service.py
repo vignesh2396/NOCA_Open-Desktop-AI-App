@@ -50,6 +50,7 @@ from open_desktop_ai.security import (
     CredentialVault,
     GlobalStopHotkey,
 )
+from open_desktop_ai.voice import VoicePipeline
 
 AUTH_HEADER = "X-ODA-Session-Token"
 
@@ -92,6 +93,23 @@ class SettingsUpdateRequest(BaseModel):
     hotkey: str | None = None
 
 
+class VoiceStopAndRunRequest(BaseModel):
+    runtime_id: str = "opencode"
+    model: str | None = None
+    session_id: str | None = None
+    language: str | None = None
+    speak_response: bool | None = None
+
+
+class VoiceSpeakRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class VoiceSettingsRequest(BaseModel):
+    tts_mode: str | None = None
+    speak_responses: bool | None = None
+
+
 class OpenDesktopHost:
     """Composes lifecycle manager, security layer, runtimes, sessions, and event bus."""
 
@@ -113,6 +131,11 @@ class OpenDesktopHost:
         self.sessions = SessionManager()
         self.approvals = ApprovalManager()
         self.vault = vault if vault is not None else CredentialVault()
+        self.voice = VoicePipeline(
+            safety=self.safety,
+            vault=self.vault,
+            event_hook=lambda kind, msg, data: self.events.publish(kind, msg, data),
+        )
         self.lifecycle = lifecycle or ControllerLifecycleManager(
             safety=self.safety,
             controller_dir=controller_dir,
@@ -174,7 +197,7 @@ class OpenDesktopHost:
     def status_payload(self) -> dict[str, Any]:
         return {
             "app": "Open Desktop AI",
-            "version": "0.2.0-dev",
+            "version": "0.3.0-dev",
             "lifecycle": self.lifecycle.snapshot().to_dict(),
             "safety": {
                 "enabled": self.safety.enabled,
@@ -183,6 +206,7 @@ class OpenDesktopHost:
                 "stop_triggered_at_ns": self.safety.stop_triggered_at_ns,
             },
             "hotkey": self._hotkey.status.to_dict(),
+            "voice": self.voice.status(),
             "runtimes": [rt.health().to_dict() for rt in self.runtimes.values()],
             "credentials": [m.to_dict() for m in self.vault.all_statuses()],
             "pending_approvals": len(self.approvals.list_requests(status="pending")),
@@ -210,6 +234,7 @@ class OpenDesktopHost:
 
     async def shutdown(self) -> None:
         self._hotkey.stop()
+        self.voice.interrupt()
         for rt in self.runtimes.values():
             try:
                 await rt.close()
@@ -489,6 +514,99 @@ class OpenDesktopHost:
                 except ValueError as exc:
                     raise HTTPException(status_code=400, detail=str(exc)) from exc
             return {"ok": True, "settings": dict(host_ref._settings), "hotkey": host_ref._hotkey.status.to_dict()}
+
+        @app.get("/api/voice/status", dependencies=[Depends(require_auth)])
+        async def voice_status() -> dict[str, Any]:
+            return host_ref.voice.status()
+
+        @app.post("/api/voice/start", dependencies=[Depends(require_auth)])
+        async def voice_start() -> dict[str, Any]:
+            try:
+                return {"ok": True, "voice": await asyncio.to_thread(host_ref.voice.start_listening)}
+            except Exception as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+        @app.post("/api/voice/cancel", dependencies=[Depends(require_auth)])
+        async def voice_cancel() -> dict[str, Any]:
+            return {"ok": True, "voice": await asyncio.to_thread(host_ref.voice.cancel_listening)}
+
+        @app.post("/api/voice/stop-speaking", dependencies=[Depends(require_auth)])
+        async def voice_stop_speaking() -> dict[str, Any]:
+            host_ref.voice.stop_speaking()
+            return {"ok": True, "voice": host_ref.voice.status()}
+
+        @app.post("/api/voice/speak", dependencies=[Depends(require_auth)])
+        async def voice_speak(req: VoiceSpeakRequest) -> dict[str, Any]:
+            return await host_ref.voice.speak(req.text)
+
+        @app.put("/api/voice/settings", dependencies=[Depends(require_auth)])
+        async def voice_settings(req: VoiceSettingsRequest) -> dict[str, Any]:
+            try:
+                st = host_ref.voice.configure(tts_mode=req.tts_mode, speak_responses=req.speak_responses)
+                return {"ok": True, "voice": st}
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        @app.post("/api/voice/stop-and-run", dependencies=[Depends(require_auth)])
+        async def voice_stop_and_run(req: VoiceStopAndRunRequest) -> dict[str, Any]:
+            if req.runtime_id not in host_ref.runtimes:
+                raise HTTPException(status_code=400, detail=f"Unknown runtime '{req.runtime_id}'")
+            tx = await host_ref.voice.stop_and_transcribe(language=req.language)
+            if not tx.ok or not tx.text:
+                return {"ok": False, "transcription": tx.to_dict(), "voice": host_ref.voice.status()}
+            if host_ref.safety.stopped:
+                return {"ok": False, "transcription": tx.to_dict(), "error": "Emergency stop is active."}
+
+            rt = host_ref.runtimes[req.runtime_id]
+            task_rec = host_ref.sessions.create_task(
+                session_id=req.session_id,
+                runtime_id=req.runtime_id,
+                model=req.model,
+                instruction=tx.text,
+            )
+            ctx = RuntimeContext(
+                task_id=task_rec.task_id,
+                session_id=task_rec.session_id,
+                model=req.model,
+                history=host_ref.sessions.history_for(task_rec.session_id)[:-1],
+            )
+            host_ref.events.publish("task_started", f"Voice task via {rt.display_name}: {tx.text}", task_rec.to_dict())
+            should_speak = host_ref.voice.speak_responses if req.speak_response is None else req.speak_response
+
+            async def _run_voice_task() -> None:
+                host_ref.lifecycle.enter_busy()
+                try:
+                    result = await rt.execute(tx.text, ctx)
+                    status = "cancelled" if result.cancelled else ("completed" if result.ok else "failed")
+                    updated = host_ref.sessions.complete_task(
+                        task_rec.task_id,
+                        status=status,
+                        final_text=result.final_text,
+                        error=result.error,
+                        steps=result.steps,
+                        actions=result.actions,
+                    )
+                    host_ref.events.publish(
+                        "task_finished",
+                        f"Task {status}: {result.final_text[:120] or result.error or ''}",
+                        updated.to_dict() if updated else result.to_dict(),
+                    )
+                    if should_speak and not result.cancelled and not host_ref.safety.stopped:
+                        spoken = result.final_text or (f"Task failed: {result.error}" if result.error else "Task complete.")
+                        await host_ref.voice.speak(spoken)
+                except asyncio.CancelledError:
+                    host_ref.voice.interrupt()
+                    host_ref.sessions.complete_task(task_rec.task_id, status="cancelled", error="Cancelled by user")
+                finally:
+                    host_ref.lifecycle.exit_busy()
+                    with host_ref._task_lock:
+                        host_ref._active_tasks.pop(task_rec.task_id, None)
+
+            bg_task = asyncio.create_task(_run_voice_task())
+            with host_ref._task_lock:
+                host_ref._active_tasks[task_rec.task_id] = (req.runtime_id, bg_task)
+
+            return {"ok": True, "transcription": tx.to_dict(), "task": task_rec.to_dict()}
 
         @app.get("/api/events", dependencies=[Depends(require_auth)])
         async def stream_events(request: Request) -> StreamingResponse:
