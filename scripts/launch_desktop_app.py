@@ -80,12 +80,24 @@ def main() -> int:
     import httpx
     deadline = time.monotonic() + 10.0
     base_url = f"http://127.0.0.1:{port}"
+    ready = False
     while time.monotonic() < deadline:
+        if not server_thread.is_alive():
+            break
         try:
             if httpx.get(f"{base_url}/api/ping", timeout=1.0).status_code == 200:
+                ready = True
                 break
         except httpx.HTTPError:
-            time.sleep(0.1)
+            pass
+        time.sleep(0.1)
+    if not ready:
+        # Never hand out a URL for a host that is not actually listening
+        # (e.g. the port was already occupied by another process).
+        print(f"Open Desktop AI host failed to start on {base_url}", file=sys.stderr)
+        server.should_exit = True
+        server_thread.join(timeout=8.0)
+        return 1
 
     launch_url = f"{base_url}/#token={host.session_token}"
     if args.print_url_file is not None:

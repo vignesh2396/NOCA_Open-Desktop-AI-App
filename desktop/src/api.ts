@@ -92,8 +92,11 @@ export type VoiceStatus = {
   last_latency_ms: number | null;
   tts_mode: "auto" | "openai" | "windows_sapi" | "off";
   speak_responses: boolean;
+  stt_mode: "auto" | "hex" | "openai";
   stt_available: boolean;
   stt_provider: string;
+  hex_stt_available: boolean;
+  openai_stt_available: boolean;
   cloud_tts_available: boolean;
   local_tts_available: boolean;
   devices: {
@@ -250,7 +253,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ text }),
     }),
-  voiceUpdateSettings: (payload: { tts_mode?: string; speak_responses?: boolean }) =>
+  voiceUpdateSettings: (payload: { stt_mode?: string; tts_mode?: string; speak_responses?: boolean }) =>
     req<{ ok: boolean; voice: VoiceStatus }>("/api/voice/settings", {
       method: "PUT",
       body: JSON.stringify(payload),

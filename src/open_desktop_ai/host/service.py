@@ -106,6 +106,7 @@ class VoiceSpeakRequest(BaseModel):
 
 
 class VoiceSettingsRequest(BaseModel):
+    stt_mode: str | None = None
     tts_mode: str | None = None
     speak_responses: bool | None = None
 
@@ -542,7 +543,11 @@ class OpenDesktopHost:
         @app.put("/api/voice/settings", dependencies=[Depends(require_auth)])
         async def voice_settings(req: VoiceSettingsRequest) -> dict[str, Any]:
             try:
-                st = host_ref.voice.configure(tts_mode=req.tts_mode, speak_responses=req.speak_responses)
+                st = host_ref.voice.configure(
+                    stt_mode=req.stt_mode,
+                    tts_mode=req.tts_mode,
+                    speak_responses=req.speak_responses,
+                )
                 return {"ok": True, "voice": st}
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -11,6 +11,7 @@ from .audio import (
 )
 from .controller import VoicePipeline, VoiceState
 from .speech import (
+    HexSTT,
     OpenAITTS,
     OpenAIWhisperSTT,
     SpeechError,
@@ -24,6 +25,7 @@ __all__ = [
     "AudioDevicesInfo",
     "AudioPlayer",
     "AudioRecorder",
+    "HexSTT",
     "OpenAITTS",
     "OpenAIWhisperSTT",
     "RecordingResult",

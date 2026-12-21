@@ -409,7 +409,7 @@ export default function App() {
                   <span>
                     Voice: <strong style={{ color: status.voice.recording ? "var(--red)" : status.voice.speaking ? "var(--accent)" : "var(--text)" }}>{status.voice.state.toUpperCase()}</strong>
                     {status.voice.last_transcript ? <> · Last heard: “{status.voice.last_transcript}”</> : null}
-                    {!status.voice.stt_available ? <> · Add OpenAI key for cloud STT (text &amp; OpenCode work without it)</> : null}
+                    {!status.voice.stt_available ? <> · Install Hex or add an OpenAI key for speech input (text &amp; OpenCode work without it)</> : null}
                   </span>
                   <span>TTS: {status.voice.tts_mode}</span>
                 </div>
@@ -570,6 +570,16 @@ export default function App() {
                 </div>
               );
             })}
+
+            <div className="card">
+              <div className="card-title">Speech Recognition &amp; Voice Output</div>
+              <div style={{ fontSize: 12.5, color: "var(--muted)" }}>
+                <strong>Hex</strong> runs speech recognition locally on this PC and needs no API key:
+                install Hex and keep <span className="mono">hex</span> on PATH. <strong>OpenAI</strong> speech
+                recognition is the cloud alternative and reuses the OpenAI key above. Voice output uses free
+                Windows SAPI by default, with OpenAI TTS as an optional cloud voice.
+              </div>
+            </div>
           </>
         )}
 
@@ -708,12 +718,34 @@ export default function App() {
               </div>
               <div className="grid-2">
                 <div>
+                  <div className="stat-label" style={{ marginBottom: 6 }}>Speech Recognition (STT) Provider</div>
+                  <select
+                    value={status?.voice?.stt_mode || "auto"}
+                    onChange={async (e) => {
+                      try {
+                        await api.voiceUpdateSettings({ stt_mode: e.target.value });
+                        await refreshAll();
+                      } catch (err) {
+                        setError(String(err));
+                      }
+                    }}
+                  >
+                    <option value="auto">Auto (Hex Local → OpenAI Cloud)</option>
+                    <option value="hex">Hex Local (No API Key)</option>
+                    <option value="openai">OpenAI Cloud STT</option>
+                  </select>
+                </div>
+                <div>
                   <div className="stat-label" style={{ marginBottom: 6 }}>Speech Output (TTS) Mode</div>
                   <select
                     value={status?.voice?.tts_mode || "auto"}
                     onChange={async (e) => {
-                      await api.voiceUpdateSettings({ tts_mode: e.target.value });
-                      await refreshAll();
+                      try {
+                        await api.voiceUpdateSettings({ tts_mode: e.target.value });
+                        await refreshAll();
+                      } catch (err) {
+                        setError(String(err));
+                      }
                     }}
                   >
                     <option value="auto">Auto (OpenAI Cloud → Windows SAPI Offline)</option>
@@ -722,31 +754,33 @@ export default function App() {
                     <option value="off">Off (Text Only)</option>
                   </select>
                 </div>
-                <div className="row" style={{ alignItems: "flex-end", justifyContent: "space-between" }}>
-                  <button
-                    className={`btn ${status?.voice?.speak_responses ? "btn-success" : ""}`}
-                    onClick={async () => {
-                      await api.voiceUpdateSettings({ speak_responses: !status?.voice?.speak_responses });
-                      await refreshAll();
-                    }}
-                  >
-                    Speak Replies: {status?.voice?.speak_responses ? "On" : "Off"}
-                  </button>
-                  <button
-                    className="btn"
-                    onClick={async () => {
-                      const r = await api.voiceSpeak("Open Desktop AI voice output is working.");
-                      if (!r.ok && r.error) setError(r.error);
-                      else setNotice(`Spoke test message via ${r.provider}.`);
-                    }}
-                  >
-                    Test Voice
-                  </button>
-                </div>
+              </div>
+              <div className="row" style={{ marginTop: 10, alignItems: "center", gap: 10 }}>
+                <button
+                  className={`btn ${status?.voice?.speak_responses ? "btn-success" : ""}`}
+                  onClick={async () => {
+                    await api.voiceUpdateSettings({ speak_responses: !status?.voice?.speak_responses });
+                    await refreshAll();
+                  }}
+                >
+                  Speak Replies: {status?.voice?.speak_responses ? "On" : "Off"}
+                </button>
+                <button
+                  className="btn"
+                  onClick={async () => {
+                    const r = await api.voiceSpeak("Open Desktop AI voice output is working.");
+                    if (!r.ok && r.error) setError(r.error);
+                    else setNotice(`Spoke test message via ${r.provider}.`);
+                  }}
+                >
+                  Test Voice
+                </button>
               </div>
               <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 10 }}>
                 Mic: {status?.voice?.devices.default_input || "—"} · Speaker: {status?.voice?.devices.default_output || "—"} ·
-                Cloud STT: {status?.voice?.stt_available ? "Ready (OpenAI key set)" : "Needs OpenAI API key (OpenCode login does not grant speech access)"} ·
+                STT: {status?.voice?.stt_provider || "—"} ({status?.voice?.stt_mode || "auto"}) ·
+                Hex: {status?.voice?.hex_stt_available ? "Ready" : "Not installed"} ·
+                OpenAI: {status?.voice?.openai_stt_available ? "Key set" : "No key"} ·
                 Local TTS: {status?.voice?.local_tts_available ? "Windows SAPI Ready" : "Unavailable"}
               </div>
             </div>

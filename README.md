@@ -2,7 +2,7 @@
 
 Windows-first, open-core, cloud-first desktop AI assistant built on top of pinned, cryptographically verified **NVIDIA NOCA** Windows controller binaries (`v0.0.1`), with zero WSL2, Docker, or local LLM requirements.
 
-> **Status:** Batch 3 Complete — Free, open-source (**Apache-2.0**) personal Windows AI desktop assistant with a compiled native **Tauri 2** executable (`desktop/src-tauri/target/release/open-desktop-ai.exe`), push-to-talk **voice I/O** (OpenAI cloud STT/TTS + offline Windows SAPI fallback), **OpenCode** integration, and verified **NVIDIA NOCA** desktop control. Third-party NOCA binaries are kept out of Git and fetched separately via `scripts/setup_noca_controllers.py`.
+> **Status:** Batch 4 in progress (Batch 3 complete) — Free, open-source (**Apache-2.0**) personal Windows AI desktop assistant with a compiled native **Tauri 2** executable (`desktop/src-tauri/target/release/open-desktop-ai.exe`), push-to-talk **voice I/O** (**Hex** local STT, OpenAI cloud STT alternative, OpenAI cloud TTS + offline Windows SAPI fallback), **OpenCode** integration, and verified **NVIDIA NOCA** desktop control. Third-party NOCA binaries are kept out of Git and fetched separately via `scripts/setup_noca_controllers.py`.
 
 ## Project Structure
 
@@ -42,6 +42,7 @@ Open-Desktop-AI/
       opencode_runtime.py        # Persistent OpenCode v2.6.6 session adapter (isolated config)
       cloud_providers.py         # OpenAI, Anthropic, and Gemini direct adapters (BYOK vault)
     host/                        # Loopback-only authenticated FastAPI host + EventBus + SessionManager
+    voice/                       # Push-to-talk pipeline: Hex local STT, OpenAI cloud STT/TTS, Windows SAPI TTS
   scripts/
     setup_noca_controllers.py    # Downloads & verifies pinned NOCA v0.0.1 Windows zip into .runtime/
     launch_desktop_app.py        # Starts authenticated loopback host + standalone desktop window
@@ -58,6 +59,9 @@ pip install -e ".[mcp,host,dev]"
 
 # 2. Download & verify pinned NVIDIA NOCA v0.0.1 Windows controllers (Ed25519 + SHA-256)
 python scripts/setup_noca_controllers.py
+
+# 2b. Optional: install Hex for free local speech recognition (no API key).
+#     Hex is an external app; keep `hex` on PATH (verify with `hex --version`).
 
 # 3. Build the React + TypeScript desktop UI
 npm --prefix desktop install && npm --prefix desktop run build
@@ -90,5 +94,5 @@ cargo build --release --manifest-path desktop/src-tauri/Cargo.toml
 
 - **NOCA `computer_controller.exe` (`v0.0.1`):** **ADOPT** (persistent warm loopback HTTPS process, verified via Ed25519 manifest signature — no NOCA source code or binaries committed to Git).
 - **Mandatory `ActionDispatcher`:** No AI runtime (OpenCode, OpenAI, Anthropic, Gemini) or voice command can bypass `SafetyGuard` or execute shell commands.
-- **Voice:** Cloud STT/TTS uses optional BYOK OpenAI credentials (stored in Windows Credential Manager); offline zero-key Windows SAPI TTS works out of the box. Text commands and OpenCode never require a speech API key.
+- **Voice:** Speech recognition is pluggable: **Hex** (local, on-device, no API key, default in `auto`) is invoked through its own CLI (`hex transcribe <wav>`) so ODA never bundles or duplicates Hex's transcription models; **OpenAI** cloud STT remains the alternative via BYOK credentials (stored in Windows Credential Manager). Offline zero-key Windows SAPI TTS works out of the box; OpenAI cloud TTS is optional. Text commands and OpenCode never require a speech API key.
 - **Open-Source License:** Apache-2.0 for original Open Desktop AI code ([`LICENSE`](LICENSE)). Third-party attribution and redistribution notes live in [`LICENSE_DECISIONS.md`](LICENSE_DECISIONS.md) and [`docs/LICENSING_AUDIT.md`](docs/LICENSING_AUDIT.md).

@@ -52,3 +52,16 @@ NVIDIA NOCA v0.0.1 computer_controller.exe (native Windows AMD64)
 ```
 
 This keeps the automation foundation **100% replaceable** and **100% independent** of AI Mesh, WSL2, Docker, and any single AI runtime or model provider.
+
+---
+
+## Addendum (Batch 4) — Local speech recognition via Hex
+
+**Context:** ODA needs local speech-to-text without shipping or maintaining its own model stack.
+
+**Decision:** Delegate STT to the installed **Hex** voice appliance through its CLI (`hex transcribe <temporary-wav>`), invoked by `HexSTT` in `voice/speech.py`. ODA owns recording, provider selection (`auto | hex | openai`), and safety integration; Hex owns transcription models and inference. `auto` prefers Hex (local, free, private) and falls back to OpenAI cloud STT when a BYOK key is configured. OpenAI TTS remains optional; Windows SAPI stays the free offline voice output.
+
+**Consequences:**
+- No duplicated transcription code and no bundled model weights in this repository.
+- Hex is an optional external dependency: when `hex` is absent the UI reports it and OpenAI (if configured) still works.
+- Audio is written to a private temporary file only for the duration of the Hex call and is deleted afterwards; nothing is uploaded.

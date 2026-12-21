@@ -16,6 +16,7 @@ from open_desktop_ai.voice.audio import (
     query_audio_devices,
 )
 from open_desktop_ai.voice.speech import (
+    HexSTT,
     OpenAITTS,
     OpenAIWhisperSTT,
     STTProvider,
@@ -46,6 +47,7 @@ class VoicePipeline:
         safety: SafetyGuard,
         vault: CredentialVault,
         stt: STTProvider | None = None,
+        hex_stt: HexSTT | None = None,
         cloud_tts: OpenAITTS | None = None,
         local_tts: WindowsSapiTTS | None = None,
         recorder: AudioRecorder | None = None,
@@ -54,7 +56,10 @@ class VoicePipeline:
     ) -> None:
         self.safety = safety
         self.vault = vault
-        self.stt = stt or OpenAIWhisperSTT(vault=vault)
+        self._openai_stt = stt or OpenAIWhisperSTT(vault=vault)
+        self._hex_stt = hex_stt or HexSTT()
+        self._stt_mode = "auto"  # auto | hex | openai
+        self.stt: STTProvider = self._resolve_stt()
         self.cloud_tts = cloud_tts or OpenAITTS(vault=vault)
         self.local_tts = local_tts or WindowsSapiTTS()
         self.recorder = recorder or AudioRecorder()
@@ -96,14 +101,44 @@ class VoicePipeline:
         with self._lock:
             return self._speak_responses
 
-    def configure(self, *, tts_mode: str | None = None, speak_responses: bool | None = None) -> dict[str, Any]:
+    def _resolve_stt(self) -> STTProvider:
+        """Pick the active STT provider for the current mode.
+
+        auto prefers local Hex (free and private), then OpenAI when a key is
+        configured, and falls back to Hex so its error explains how to enable
+        speech input at all.
+        """
+        if self._stt_mode == "hex":
+            return self._hex_stt
+        if self._stt_mode == "openai":
+            return self._openai_stt
+        if self._hex_stt.available():
+            return self._hex_stt
+        if self._openai_stt.available():
+            return self._openai_stt
+        return self._hex_stt
+
+    def configure(
+        self,
+        *,
+        stt_mode: str | None = None,
+        tts_mode: str | None = None,
+        speak_responses: bool | None = None,
+    ) -> dict[str, Any]:
+        # Validate everything before mutating so a rejected request changes nothing.
+        if stt_mode is not None and stt_mode not in {"auto", "hex", "openai"}:
+            raise ValueError(f"Unsupported stt_mode '{stt_mode}'")
+        if tts_mode is not None and tts_mode not in {"auto", "openai", "windows_sapi", "off"}:
+            raise ValueError(f"Unsupported tts_mode '{tts_mode}'")
         with self._lock:
+            if stt_mode is not None:
+                self._stt_mode = stt_mode
             if tts_mode is not None:
-                if tts_mode not in {"auto", "openai", "windows_sapi", "off"}:
-                    raise ValueError(f"Unsupported tts_mode '{tts_mode}'")
                 self._tts_mode = tts_mode
             if speak_responses is not None:
                 self._speak_responses = bool(speak_responses)
+            if stt_mode is not None:
+                self.stt = self._resolve_stt()
         return self.status()
 
     def status(self) -> dict[str, Any]:
@@ -118,8 +153,11 @@ class VoicePipeline:
                 "last_latency_ms": self._last_latency_ms,
                 "tts_mode": self._tts_mode,
                 "speak_responses": self._speak_responses,
+                "stt_mode": self._stt_mode,
                 "stt_available": self.stt.available(),
                 "stt_provider": self.stt.provider_id,
+                "hex_stt_available": self._hex_stt.available(),
+                "openai_stt_available": self._openai_stt.available(),
                 "cloud_tts_available": self.cloud_tts.available(),
                 "local_tts_available": self.local_tts.available(),
                 "devices": devs.to_dict(),
@@ -141,6 +179,13 @@ class VoicePipeline:
             raise
 
     async def stop_and_transcribe(self, *, language: str | None = None) -> TranscriptionResult:
+        # auto follows current availability: an OpenAI key may have been added
+        # (or Hex installed) since the pipeline was constructed. Never replace a
+        # provider that was explicitly injected (tests, future plugins).
+        with self._lock:
+            mode = self._stt_mode
+        if mode == "auto" and (self.stt is self._hex_stt or self.stt is self._openai_stt):
+            self.stt = self._resolve_stt()
         rec = self.recorder.stop()
         if rec.cancelled or self._interrupt_event.is_set() or self.safety.stopped:
             self._set_state(VoiceState.INTERRUPTED, "Voice capture interrupted.")
