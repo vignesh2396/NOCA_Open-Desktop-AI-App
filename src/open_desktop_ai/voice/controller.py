@@ -74,6 +74,8 @@ class VoicePipeline:
         self._tts_mode = "auto"  # auto | openai | windows_sapi | off
         self._speak_responses = True
         self._interrupt_event = threading.Event()
+        self._transcribe_task: asyncio.Task[TranscriptionResult] | None = None
+        self._transcribe_loop: asyncio.AbstractEventLoop | None = None
 
         # Wire directly into SafetyGuard so Ctrl+Alt+Shift+F12 or UI STOP kills voice instantly!
         self.safety.register_stop_hook(self.interrupt)
@@ -213,7 +215,32 @@ class VoicePipeline:
             {"duration_s": rec.duration_s, "rms_level": rec.rms_level},
         )
         t0 = time.perf_counter()
-        result = await self.stt.transcribe(rec.wav_bytes, language=language)
+        loop = asyncio.get_running_loop()
+        tx_task = asyncio.create_task(self.stt.transcribe(rec.wav_bytes, language=language))
+        with self._lock:
+            self._transcribe_task = tx_task
+            self._transcribe_loop = loop
+        try:
+            result = await tx_task
+        except asyncio.CancelledError:
+            # Only convert to a normal "interrupted" result when the stop hook
+            # cancelled this transcription; genuine outer cancellation must
+            # still propagate.
+            if tx_task.cancelled() and self._interrupt_event.is_set():
+                self._set_state(VoiceState.INTERRUPTED, "Transcription cancelled by stop.")
+                return TranscriptionResult(
+                    ok=False,
+                    text="",
+                    provider=self.stt.provider_id,
+                    model=self.stt.default_model,
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                    error="Interrupted by stop.",
+                )
+            raise
+        finally:
+            with self._lock:
+                self._transcribe_task = None
+                self._transcribe_loop = None
         if self._interrupt_event.is_set() or self.safety.stopped:
             self._set_state(VoiceState.INTERRUPTED, "Transcription discarded after emergency stop.")
             return TranscriptionResult(
@@ -234,8 +261,20 @@ class VoicePipeline:
             self._set_state(VoiceState.ERROR, result.error or "Speech recognition failed.")
         return result
 
+    def _cancel_inflight_transcription(self) -> None:
+        """Cancel a running STT call safely from any thread (incl. stop hooks)."""
+        with self._lock:
+            task = self._transcribe_task
+            loop = self._transcribe_loop
+        if task is not None and loop is not None and not task.done():
+            try:
+                loop.call_soon_threadsafe(task.cancel)
+            except RuntimeError:
+                pass  # event loop already closed
+
     def cancel_listening(self) -> dict[str, Any]:
         self._interrupt_event.set()
+        self._cancel_inflight_transcription()
         self.recorder.cancel()
         self._set_state(VoiceState.INTERRUPTED, "Voice input cancelled.")
         return self.status()
@@ -246,8 +285,9 @@ class VoicePipeline:
         self.local_tts.stop()
 
     def interrupt(self) -> None:
-        """Immediately stop recording, discard pending transcription, and silence TTS."""
+        """Immediately stop recording, cancel pending transcription, and silence TTS."""
         self._interrupt_event.set()
+        self._cancel_inflight_transcription()
         try:
             if self.recorder.recording:
                 self.recorder.cancel()

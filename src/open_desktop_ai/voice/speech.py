@@ -102,6 +102,17 @@ class HexSTT(STTProvider):
     def available(self) -> bool:
         return shutil.which(self._hex_bin) is not None
 
+    async def _terminate(self, proc: asyncio.subprocess.Process) -> None:
+        """Kill the child and reap it without outliving the timeout/cancel."""
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            return
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=self._REAP_TIMEOUT_S)
+        except (TimeoutError, asyncio.CancelledError):
+            _log.warning("Hex process %s did not exit after kill", proc.pid)
+
     async def _run_hex(self, argv: list[str], timeout_s: float) -> tuple[int, str, str]:
         # Windows PATH entries like hex.COM are not found by CreateProcess
         # unless the resolved path (with extension) is passed explicitly.
@@ -120,12 +131,12 @@ class HexSTT(STTProvider):
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
         except TimeoutError:
-            proc.kill()
-            # Never let the reap outlive the timeout it belongs to.
-            try:
-                await asyncio.wait_for(proc.wait(), timeout=self._REAP_TIMEOUT_S)
-            except TimeoutError:
-                _log.warning("Hex process %s did not exit after kill", proc.pid)
+            await self._terminate(proc)
+            raise
+        except asyncio.CancelledError:
+            # Interrupt/emergency stop cancels the awaiting task: do not leave
+            # the Hex process running in the background.
+            await self._terminate(proc)
             raise
         code = proc.returncode if proc.returncode is not None else -1
         return code, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")

@@ -375,6 +375,104 @@ def test_hex_stt_timeout_and_exception_paths_clean_up_temp_file():
     assert not os.path.exists(capture["argv"][2])
 
 
+def test_hex_stt_cancellation_kills_subprocess_and_cleans_temp_file(monkeypatch):
+    import tempfile as _tempfile
+
+    paths: list[str] = []
+    real_mkstemp = _tempfile.mkstemp
+
+    def _record_mkstemp(*args, **kwargs):
+        fd, path = real_mkstemp(*args, **kwargs)
+        paths.append(path)
+        return fd, path
+
+    class _HangingProc:
+        returncode = None
+        killed = False
+
+        async def communicate(self):
+            await asyncio.sleep(3600)
+
+        def kill(self):
+            self.killed = True
+
+        async def wait(self):
+            return 0
+
+    proc = _HangingProc()
+
+    async def _fake_exec(*_argv, **_kwargs):
+        return proc
+
+    monkeypatch.setattr("open_desktop_ai.voice.speech.tempfile.mkstemp", _record_mkstemp)
+    monkeypatch.setattr("open_desktop_ai.voice.speech.shutil.which", lambda _n: "hex.COM")
+    monkeypatch.setattr("open_desktop_ai.voice.speech.asyncio.create_subprocess_exec", _fake_exec)
+
+    async def _scenario():
+        task = asyncio.create_task(HexSTT().transcribe(_hex_wav()))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(_scenario())
+
+    assert proc.killed is True, "cancelling transcription must kill the Hex subprocess"
+    assert paths and not os.path.exists(paths[0]), "temporary audio must be removed"
+
+
+def test_interrupt_cancels_inflight_transcription():
+    guard = SafetyGuard(enabled=True)
+    vault = CredentialVault(backend=InMemoryCredentialBackend())
+    recorder = MagicMock()
+    recorder.recording = False
+    recorder.stop.return_value = RecordingResult(
+        wav_bytes=pcm16_to_wav_bytes(b"\x00\x10" * 400),
+        duration_s=1.0,
+        sample_rate=16000,
+        rms_level=0.1,
+    )
+    stt = MagicMock()
+    stt.provider_id = "slow_stt"
+    stt.default_model = "slow"
+    stt.available.return_value = True
+    observed: dict = {}
+
+    async def _slow_tx(wav_bytes, language=None):
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            observed["cancelled"] = True
+            raise
+
+    stt.transcribe = _slow_tx
+    hex_stt = MagicMock()
+    hex_stt.available.return_value = False
+    hex_stt.provider_id = "hex_stt"
+    hex_stt.default_model = "hex-local"
+    pipe = VoicePipeline(
+        safety=guard,
+        vault=vault,
+        stt=stt,
+        hex_stt=hex_stt,
+        recorder=recorder,
+        player=MagicMock(),
+        local_tts=MagicMock(),
+    )
+
+    async def _scenario():
+        task = asyncio.create_task(pipe.stop_and_transcribe())
+        await asyncio.sleep(0.05)
+        pipe.interrupt()
+        return await asyncio.wait_for(task, 2.0)
+
+    result = asyncio.run(_scenario())
+
+    assert observed.get("cancelled") is True, "interrupt must cancel the running STT call"
+    assert result.ok is False
+    assert "Interrupt" in (result.error or "")
+
+
 def test_voice_pipeline_resolves_stt_mode_and_prefers_hex_in_auto():
     guard = SafetyGuard(enabled=True)
     vault = CredentialVault(backend=InMemoryCredentialBackend())
