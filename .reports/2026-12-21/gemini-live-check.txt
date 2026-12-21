@@ -1,0 +1,4 @@
+gemini key configured: True
+ok: True
+final_text: hello
+error: 

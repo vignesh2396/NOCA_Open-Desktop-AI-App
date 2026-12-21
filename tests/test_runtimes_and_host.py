@@ -157,6 +157,44 @@ def test_anthropic_and_gemini_adapters_share_contract():
     assert r_gem.ok is True and r_gem.final_text == "Gemini ready."
 
 
+def test_gemini_empty_response_is_reported():
+    vault = CredentialVault(backend=InMemoryCredentialBackend())
+    vault.save_key("gemini", "AIzaSyValidMockKey1234567890")
+    dispatcher = ActionDispatcher(
+        lifecycle=_mock_lifecycle(),
+        safety=SafetyGuard(enabled=True),
+        approvals=ApprovalManager(),
+    )
+
+    def gem_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"candidates": [{"finishReason": "SAFETY"}]})
+
+    gem = GeminiRuntime(vault=vault, dispatcher=dispatcher, transport=httpx.MockTransport(gem_handler))
+    result = asyncio.run(gem.execute("Say hi", RuntimeContext(task_id="tg", session_id="sg")))
+
+    assert result.ok is False
+    assert "SAFETY" in (result.error or "")
+
+
+def test_gemini_exception_with_empty_message_falls_back_to_type_name():
+    vault = CredentialVault(backend=InMemoryCredentialBackend())
+    vault.save_key("gemini", "AIzaSyValidMockKey1234567890")
+    dispatcher = ActionDispatcher(
+        lifecycle=_mock_lifecycle(),
+        safety=SafetyGuard(enabled=True),
+        approvals=ApprovalManager(),
+    )
+
+    def gem_handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("")
+
+    gem = GeminiRuntime(vault=vault, dispatcher=dispatcher, transport=httpx.MockTransport(gem_handler))
+    result = asyncio.run(gem.execute("Say hi", RuntimeContext(task_id="tg", session_id="sg")))
+
+    assert result.ok is False
+    assert "ReadTimeout" in (result.error or "")
+
+
 def test_gemini_tool_declarations_strip_unsupported_json_schema_keys():
     vault = CredentialVault(backend=InMemoryCredentialBackend())
     vault.save_key("gemini", "AIzaSyValidMockKey1234567890")

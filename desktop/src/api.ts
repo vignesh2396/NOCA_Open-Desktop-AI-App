@@ -242,10 +242,10 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   voiceStart: () => req<{ ok: boolean; voice: VoiceStatus }>("/api/voice/start", { method: "POST" }),
-  voiceStopAndRun: (runtime_id: string, session_id: string) =>
+  voiceStopAndRun: (runtime_id: string, session_id: string, model?: string) =>
     req<{ ok: boolean; transcription: { ok: boolean; text: string; error?: string }; task?: TaskItem }>("/api/voice/stop-and-run", {
       method: "POST",
-      body: JSON.stringify({ runtime_id, session_id }),
+      body: JSON.stringify({ runtime_id, session_id, model }),
     }),
   voiceCancel: () => req<{ ok: boolean; voice: VoiceStatus }>("/api/voice/cancel", { method: "POST" }),
   voiceStopSpeaking: () => req<{ ok: boolean; voice: VoiceStatus }>("/api/voice/stop-speaking", { method: "POST" }),

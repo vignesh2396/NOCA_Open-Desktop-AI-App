@@ -492,8 +492,8 @@ class GeminiRuntime(_BaseDirectCloudRuntime):
     runtime_id = "gemini"
     provider_key = "gemini"
     display_name = "Google Gemini"
-    default_model = "gemini-2.5-flash"
-    default_models = ("gemini-2.5-flash", "gemini-2.5-pro")
+    default_model = "gemini-3.5-flash-lite"
+    default_models = ("gemini-3.5-flash-lite", "gemini-3.5-flash")
     _api_base = "https://generativelanguage.googleapis.com/v1beta"
 
     async def _probe(self, api_key: str, model: str) -> tuple[bool, str]:
@@ -569,6 +569,23 @@ class GeminiRuntime(_BaseDirectCloudRuntime):
                     fn_calls = [p["functionCall"] for p in parts if "functionCall" in p]
                     if not fn_calls:
                         final = "\n".join(p.get("text", "") for p in parts if "text" in p).strip()
+                        if not final:
+                            reason = (
+                                cand.get("finishReason")
+                                or (body.get("promptFeedback") or {}).get("blockReason")
+                                or "empty response"
+                            )
+                            return RuntimeResult(
+                                ok=False,
+                                task_id=context.task_id,
+                                runtime_id=self.runtime_id,
+                                model=model,
+                                final_text="",
+                                steps=steps,
+                                actions=actions,
+                                error=f"Gemini returned no text ({reason}).",
+                                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+                            )
                         return RuntimeResult(
                             ok=True,
                             task_id=context.task_id,
@@ -621,6 +638,7 @@ class GeminiRuntime(_BaseDirectCloudRuntime):
                 final_text="",
                 steps=steps,
                 actions=actions,
-                error=str(exc),
+                # Some transport exceptions have an empty message; never report blank.
+                error=str(exc) or type(exc).__name__,
                 elapsed_ms=(time.perf_counter() - t0) * 1000.0,
             )

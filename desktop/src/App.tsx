@@ -50,6 +50,7 @@ export default function App() {
   // Command composer state
   const [instruction, setInstruction] = useState("");
   const [runtimeId, setRuntimeId] = useState("opencode");
+  const [modelId, setModelId] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   // BYOK form state (cleared immediately after save; never populated from backend)
@@ -152,7 +153,7 @@ export default function App() {
     setNotice(null);
     setSubmitting(true);
     try {
-      await api.execute(instruction.trim(), runtimeId, status.default_session_id);
+      await api.execute(instruction.trim(), runtimeId, status.default_session_id, modelId.trim() || undefined);
       setInstruction("");
       setScreen("execution");
       await refreshAll();
@@ -280,7 +281,7 @@ export default function App() {
     setVoiceBusy(true);
     try {
       if (status.voice?.recording) {
-        const res = await api.voiceStopAndRun(runtimeId, status.default_session_id);
+        const res = await api.voiceStopAndRun(runtimeId, status.default_session_id, modelId.trim() || undefined);
         if (!res.ok) {
           setError(res.transcription.error || "Voice recognition failed.");
         } else {
@@ -441,7 +442,7 @@ export default function App() {
             <div className="card">
               <div className="card-title">
                 <span>New Instruction</span>
-                <div className="row" style={{ width: 280 }}>
+                <div className="row" style={{ width: 460 }}>
                   <select value={runtimeId} onChange={(e) => setRuntimeId(e.target.value)} aria-label="AI runtime">
                     {(status?.runtimes || []).map((rt) => (
                       <option key={rt.runtime_id} value={rt.runtime_id}>
@@ -449,6 +450,14 @@ export default function App() {
                       </option>
                     ))}
                   </select>
+                  <input
+                    value={modelId}
+                    onChange={(e) => setModelId(e.target.value)}
+                    aria-label="Model override"
+                    placeholder={`Model (default: ${(status?.runtimes || []).find((rt) => rt.runtime_id === runtimeId)?.default_model || "runtime default"})`}
+                    title="Optional model override for this instruction, e.g. opencode/deepseek-v4.1-flash-free or a model from a provider connected to OpenCode"
+                    style={{ flex: 1 }}
+                  />
                 </div>
               </div>
               <textarea
