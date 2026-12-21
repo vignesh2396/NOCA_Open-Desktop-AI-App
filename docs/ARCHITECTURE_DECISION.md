@@ -55,7 +55,9 @@ This keeps the automation foundation **100% replaceable** and **100% independent
 
 ---
 
-## Addendum (Batch 4) — Local speech recognition via Hex
+## Batch 4 Decision Log
+
+### D1 - Delegate local speech recognition to Hex
 
 **Context:** ODA needs local speech-to-text without shipping or maintaining its own model stack.
 
@@ -65,3 +67,24 @@ This keeps the automation foundation **100% replaceable** and **100% independent
 - No duplicated transcription code and no bundled model weights in this repository.
 - Hex is an optional external dependency: when `hex` is absent the UI reports it and OpenAI (if configured) still works.
 - Audio is written to a private temporary file only for the duration of the Hex call and is deleted afterwards; nothing is uploaded.
+
+### D2 - Transcription must be interruptible
+
+**Context:** Emergency stop and push-to-talk cancellation must stop work already in flight, not merely discard its result. The SAPI interruption fix (B4-04) established the same rule for speech output.
+
+**Decision:** `VoicePipeline` tracks the running STT task and its event loop. `interrupt()` and `cancel_listening()` cancel it with `loop.call_soon_threadsafe(task.cancel)` from any thread, and `HexSTT` terminates and reaps its subprocess on cancellation. A stop-caused cancellation returns a structured `TranscriptionResult`; genuine outer cancellation still propagates.
+
+**Consequences:**
+- Stop latency no longer includes the remainder of a Hex or OpenAI request.
+- Provider code that ignores cancellation can still only be stopped at the subprocess boundary.
+- A narrow race remains between recording stop and task registration; in that window the result is discarded after completion.
+
+### D3 - Tauri `custom-protocol` is a default feature
+
+**Context:** Tauri 2 loads `build.devUrl` instead of the compiled frontend unless the `custom-protocol` feature is enabled, so the documented `cargo build --release` silently produced a dev shell that showed `ERR_CONNECTION_REFUSED`.
+
+**Decision:** Enable `custom-protocol` by default in `desktop/src-tauri/Cargo.toml`; dev-server builds opt out with `--no-default-features`.
+
+**Consequences:**
+- `cargo build --release` now yields the standalone executable with the UI embedded.
+- Hot-reload development requires the explicit opt-out flag.

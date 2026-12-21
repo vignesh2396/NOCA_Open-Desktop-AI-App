@@ -1,0 +1,5 @@
+exe: desktop\src-tauri\target\release\open-desktop-ai.exe
+built: 12/21/2026 11:06:49
+size: 8717824
+assets/index : True
+get_host_config : False

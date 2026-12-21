@@ -1,0 +1,4 @@
+base: http://127.0.0.1:18768
+ping: {"ok":true,"app":"open-desktop-ai"}
+ui_http: 200  ui_bytes: 629  has_app_title: True
+stt_mode: auto  stt_provider: hex_stt  hex_available: True  openai_available: False  tts: auto  sapi: True

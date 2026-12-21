@@ -1,0 +1,62 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.2.0, pluggy-1.7.0 -- C:\Users\vigne\AppData\Local\Programs\Python\Python312\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Dev\Open-Desktop-AI
+configfile: pyproject.toml
+testpaths: tests
+plugins: platformdirs-4.13.5, anyio-4.12.1, langsmith-0.16.7, cov-7.1.0
+collecting ... collected 51 items
+
+tests/test_app_and_text_entry.py::test_app_allowlist_blocks_arbitrary_paths_and_shell_strings PASSED [  1%]
+tests/test_app_and_text_entry.py::test_app_launcher_respects_safety_guard_and_reuses_existing_window PASSED [  3%]
+tests/test_app_and_text_entry.py::test_verified_text_entry_uses_set_text_and_verifies_readback PASSED [  5%]
+tests/test_app_and_text_entry.py::test_verified_text_entry_blocks_wrong_window_on_sendinput_fallback PASSED [  7%]
+tests/test_lifecycle.py::test_lifecycle_reuses_warm_controller_without_restart PASSED [  9%]
+tests/test_lifecycle.py::test_lifecycle_detects_unexpected_crash_and_increments_epoch PASSED [ 11%]
+tests/test_lifecycle.py::test_lifecycle_refuses_non_loopback PASSED      [ 13%]
+tests/test_mcp_server.py::test_mcp_exposes_only_restricted_tools_and_no_shell PASSED [ 15%]
+tests/test_noca_client.py::test_non_loopback_bind_refused PASSED         [ 17%]
+tests/test_noca_client.py::test_empty_token_refused PASSED               [ 19%]
+tests/test_noca_client.py::test_auth_failure_raises_structured_error PASSED [ 21%]
+tests/test_noca_client.py::test_mutating_timeout_never_blindly_replayed PASSED [ 23%]
+tests/test_noca_client.py::test_disabled_guard_prevents_http_dispatch PASSED [ 25%]
+tests/test_noca_client.py::test_emergency_stop_closes_client_and_blocks_calls PASSED [ 27%]
+tests/test_noca_client.py::test_stale_state_rejection_propagated PASSED  [ 29%]
+tests/test_noca_client.py::test_verify_real_manifest_if_installed PASSED [ 31%]
+tests/test_runtimes_and_host.py::test_dispatcher_blocks_disallowed_tools_and_enforces_emergency_stop PASSED [ 33%]
+tests/test_runtimes_and_host.py::test_openai_runtime_mocked_tool_loop_and_invalid_key PASSED [ 35%]
+tests/test_runtimes_and_host.py::test_anthropic_and_gemini_adapters_share_contract PASSED [ 37%]
+tests/test_runtimes_and_host.py::test_host_api_requires_auth_and_never_exposes_byok_secrets PASSED [ 39%]
+tests/test_safety_guard.py::test_disabled_by_default_blocks_mutations_allows_observations PASSED [ 41%]
+tests/test_safety_guard.py::test_emergency_stop_blocks_all_actions_and_prevents_enable PASSED [ 43%]
+tests/test_safety_guard.py::test_disallowed_actions_rejected PASSED      [ 45%]
+tests/test_safety_guard.py::test_background_screenshot_blocked_by_default PASSED [ 47%]
+tests/test_safety_guard.py::test_sensitive_hotkey_requires_approval PASSED [ 49%]
+tests/test_safety_guard.py::test_secret_redaction_in_audit_log PASSED    [ 50%]
+tests/test_security_layer.py::test_credential_vault_save_replace_delete_and_mask PASSED [ 52%]
+tests/test_security_layer.py::test_credential_validation_rejects_bad_inputs PASSED [ 54%]
+tests/test_security_layer.py::test_approval_digest_binding_prevents_tampered_arguments PASSED [ 56%]
+tests/test_security_layer.py::test_approval_cancel_all_pending_on_stop PASSED [ 58%]
+tests/test_security_layer.py::test_policy_matrix_classification PASSED   [ 60%]
+tests/test_security_layer.py::test_hotkey_parser PASSED                  [ 62%]
+tests/test_voice.py::test_pcm16_wav_helper_and_rms PASSED                [ 64%]
+tests/test_voice.py::test_openai_stt_missing_key_auth_error_and_success PASSED [ 66%]
+tests/test_voice.py::test_openai_tts_mocked_and_cancel PASSED            [ 68%]
+tests/test_voice.py::test_emergency_stop_immediately_interrupts_voice_pipeline PASSED [ 70%]
+tests/test_voice.py::test_host_voice_endpoints_require_auth_and_dispatch_transcript PASSED [ 72%]
+tests/test_voice.py::test_windows_sapi_stop_is_cross_thread_safe_and_interrupts_quickly PASSED [ 74%]
+tests/test_voice.py::test_hex_stt_transcribes_via_hex_cli_and_removes_temp_file PASSED [ 76%]
+tests/test_voice.py::test_hex_stt_maps_exit_codes_and_empty_output PASSED [ 78%]
+tests/test_voice.py::test_hex_stt_unavailable_and_no_audio PASSED        [ 80%]
+tests/test_voice.py::test_hex_stt_execs_resolved_path_on_windows PASSED  [ 82%]
+tests/test_voice.py::test_hex_stt_timeout_and_exception_paths_clean_up_temp_file PASSED [ 84%]
+tests/test_voice.py::test_hex_stt_cancellation_kills_subprocess_and_cleans_temp_file PASSED [ 86%]
+tests/test_voice.py::test_interrupt_cancels_inflight_transcription PASSED [ 88%]
+tests/test_voice.py::test_voice_pipeline_resolves_stt_mode_and_prefers_hex_in_auto PASSED [ 90%]
+tests/test_voice.py::test_voice_pipeline_auto_falls_back_to_openai_without_hex PASSED [ 92%]
+tests/test_voice.py::test_voice_pipeline_auto_falls_back_to_hex_when_nothing_available PASSED [ 94%]
+tests/test_voice.py::test_voice_pipeline_auto_reresolves_after_openai_key_is_added PASSED [ 96%]
+tests/test_voice.py::test_voice_configure_is_atomic_on_validation_error PASSED [ 98%]
+tests/test_voice.py::test_voice_settings_endpoint_updates_and_validates_stt_mode PASSED [100%]
+
+============================= 51 passed in 2.59s ==============================

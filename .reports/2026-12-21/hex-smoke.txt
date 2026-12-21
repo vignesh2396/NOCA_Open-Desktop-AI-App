@@ -1,0 +1,5 @@
+SAPI wav: 131202 bytes
+hex available: True
+ok=True provider=hex_stt latency_ms=1889
+text='Open Notepad and type Hello World'
+error=None
