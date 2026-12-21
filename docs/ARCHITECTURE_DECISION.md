@@ -63,6 +63,11 @@ This keeps the automation foundation **100% replaceable** and **100% independent
 
 **Decision:** Delegate STT to the installed **Hex** voice appliance through its CLI (`hex transcribe <temporary-wav>`), invoked by `HexSTT` in `voice/speech.py`. ODA owns recording, provider selection (`auto | hex | openai`), and safety integration; Hex owns transcription models and inference. `auto` prefers Hex (local, free, private) and falls back to OpenAI cloud STT when a BYOK key is configured. OpenAI TTS remains optional; Windows SAPI stays the free offline voice output.
 
+**Alternatives considered:**
+- *Bundle an open-weights model (e.g. Whisper) in ODA.* Rejected: model weights and an inference runtime would bloat the repo/installer, add licensing and hardware burden, and duplicate functionality Hex already provides.
+- *Cloud STT only (OpenAI).* Rejected as the default: requires a key, sends audio off-device, and does not satisfy "local". Kept as the explicit alternative.
+- *Drive Hex's dictation UI or read its history.* Rejected: needs the Hex app running and couples ODA to UI state. `hex transcribe` is stateless and works without the app.
+
 **Consequences:**
 - No duplicated transcription code and no bundled model weights in this repository.
 - Hex is an optional external dependency: when `hex` is absent the UI reports it and OpenAI (if configured) still works.
@@ -73,6 +78,11 @@ This keeps the automation foundation **100% replaceable** and **100% independent
 **Context:** Emergency stop and push-to-talk cancellation must stop work already in flight, not merely discard its result. The SAPI interruption fix (B4-04) established the same rule for speech output.
 
 **Decision:** `VoicePipeline` tracks the running STT task and its event loop. `interrupt()` and `cancel_listening()` cancel it with `loop.call_soon_threadsafe(task.cancel)` from any thread, and `HexSTT` terminates and reaps its subprocess on cancellation. A stop-caused cancellation returns a structured `TranscriptionResult`; genuine outer cancellation still propagates.
+
+**Alternatives considered:**
+- *Keep flag-only discard.* Rejected: the request keeps running, which is exactly the "stop doesn't stop" bug fixed for SAPI.
+- *Kill the Hex process directly from `interrupt()`.* Rejected: provider-specific and unsafe from arbitrary threads. Task cancellation is provider-agnostic and also covers the OpenAI HTTP request; each provider cleans up its own resources.
+- *Poll the interrupt event next to the awaited call.* Rejected: it cannot cancel the await, only observe it afterwards.
 
 **Consequences:**
 - Stop latency no longer includes the remainder of a Hex or OpenAI request.
@@ -85,6 +95,40 @@ This keeps the automation foundation **100% replaceable** and **100% independent
 
 **Decision:** Enable `custom-protocol` by default in `desktop/src-tauri/Cargo.toml`; dev-server builds opt out with `--no-default-features`.
 
+**Alternatives considered:**
+- *Document `--features custom-protocol` and leave the default off.* Rejected: forgetting the flag silently ships a broken exe, which is exactly what happened. A safe default beats a documented flag.
+- *Always build through the `tauri` CLI.* Rejected: the project builds with plain `cargo`, the CLI is not guaranteed on PATH, and it adds another toolchain dependency.
+
 **Consequences:**
 - `cargo build --release` now yields the standalone executable with the UI embedded.
 - Hot-reload development requires the explicit opt-out flag.
+
+### D4 - Record decisions and evidence in the repository
+
+**Context:** The OpenCode session store keeps the conversation, but provider reasoning is stored encrypted with empty text, so *why* an alternative was rejected cannot be reconstructed after the fact. Analysis of "what worked, what failed, and why" must survive the session.
+
+**Decision:** Keep a durable loop:
+1. `.reports/YYYY-MM-DD/` holds raw text evidence (test runs, builds, smoke tests, host probes) plus redacted transcript exports from `scripts/export_session_transcript.py`.
+2. `docs/BATCH*_REPORT.md` records each work slice with a fixed schema: goal, attempts, failures and causes, fix, evidence, remaining risk.
+3. This decision log records each architectural choice **with its rejected alternatives and the reason** at decision time.
+4. Verified lessons are consolidated into the Second Brain, one record per lesson.
+
+**Alternatives considered:**
+- *Rely on session history alone.* Rejected: it is not in the repo, not durable, and not searchable by the next agent.
+- *Commit full unredacted transcripts.* Rejected: secrets/PII risk and noise.
+- *Commit only summaries.* Rejected: summaries lose the raw evidence needed to re-check claims.
+- *Export encrypted reasoning blobs.* Rejected: opaque, useless for analysis, and potentially sensitive.
+
+**Consequences:**
+- The repository carries text evidence for each batch; regenerate the transcript export to refresh it.
+- Reasoning must be written down when the decision is made - it cannot be recovered from the transcript later.
+- `.reports` is committed deliberately; binary artifacts remain gitignored.
+
+## Reuse protocol for the next similar task
+
+1. **Recall:** `second_brain_retrieve` the task topic, then read the latest `docs/BATCH*_REPORT.md` and this decision log before planning.
+2. **Inspect evidence:** skim the newest `.reports/<date>/` files for prior commands, failures, and their causes.
+3. **Work test-first:** keep RED/GREEN output; note the cause of each failure while it is fresh.
+4. **Record:** append a report item with the fixed schema, add a decision-log entry (decision, rejected alternatives, consequences) for every architectural choice, and refresh the transcript export.
+5. **Consolidate:** store only verified lessons in the Second Brain (never unverified guesses as verified knowledge).
+
