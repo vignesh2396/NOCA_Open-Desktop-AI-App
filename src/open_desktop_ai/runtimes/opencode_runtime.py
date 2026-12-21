@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -39,6 +40,81 @@ def discover_opencode_binary() -> Path | None:
             return path
     found = shutil.which("opencode") or shutil.which("opencode-cli")
     return Path(found) if found else None
+
+
+def _walk_model_ids(obj: Any):
+    """Yield 'provider/model' pairs from nested OpenCode message JSON."""
+    if isinstance(obj, dict):
+        if isinstance(obj.get("modelID"), str) and isinstance(obj.get("providerID"), str):
+            yield f"{obj['providerID']}/{obj['modelID']}"
+        for value in obj.values():
+            yield from _walk_model_ids(value)
+    elif isinstance(obj, list):
+        for value in obj:
+            yield from _walk_model_ids(value)
+
+
+def discover_opencode_models(
+    *,
+    db_path: Path | None = None,
+    config_path: Path | None = None,
+    limit: int = 12,
+) -> list[str]:
+    """Model ids known to the local OpenCode install.
+
+    Configured models come first, then models seen in recent OpenCode turns
+    (read-only). This is a local catalog proxy: OpenCode has no CLI command
+    that lists models.
+    """
+    found: list[str] = []
+
+    def add(model: str) -> None:
+        model = model.strip()
+        if model and "/" in model and model not in found:
+            found.append(model)
+
+    config = config_path or (
+        Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "opencode" / "opencode.json"
+    )
+    try:
+        conf = json.loads(config.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        conf = {}
+    if isinstance(conf, dict):
+        for key in ("model", "small_model"):
+            if isinstance(conf.get(key), str):
+                add(conf[key])
+        providers = conf.get("provider")
+        if isinstance(providers, dict):
+            for name, provider_conf in providers.items():
+                models = provider_conf.get("models") if isinstance(provider_conf, dict) else None
+                if isinstance(models, dict):
+                    for model_id in models:
+                        add(f"{name}/{model_id}")
+
+    db = db_path or (
+        Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "opencode" / "opencode.db"
+    )
+    if db.is_file() and len(found) < limit:
+        try:
+            con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+            try:
+                rows = con.execute("select data from session_message order by time_created desc")
+                for (data,) in rows:
+                    try:
+                        payload = json.loads(data)
+                    except ValueError:
+                        continue
+                    for model in _walk_model_ids(payload):
+                        add(model)
+                    if len(found) >= limit:
+                        break
+            finally:
+                con.close()
+        except sqlite3.Error:
+            pass
+
+    return found[:limit]
 
 
 def runtime_error_message(returncode: int, stderr: str, last_error: str | None) -> str | None:
@@ -109,6 +185,10 @@ class OpenCodeRuntime(AgentRuntime):
                 "last_error": self._last_error,
             },
         )
+
+    async def list_models(self) -> list[str]:
+        discovered = await asyncio.to_thread(discover_opencode_models)
+        return discovered or [self._model]
 
     async def initialize(self) -> None:
         if self._binary is None or not self._binary.is_file():
