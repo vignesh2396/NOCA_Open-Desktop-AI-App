@@ -155,3 +155,9 @@ S1 0.5-1 d, S2 0.5 d, S3 1-2 d, S4 1-2 d, S5 0.5 d, S6 1-2 d, S7 1 d.
 Note: the unsigned uninstaller can be blocked by a security-scanner file lock right after the app
 runs; the install directory and registry key were removed manually once the lock cleared.
 Code signing (S8) was explicitly out of scope.
+
+### Pending
+
+- **Clean-VM / fresh-profile install test** - execute before sharing the installer with the local community.
+- **Uninstaller lock** - if the unsigned uninstaller is blocked right after the app ran, wait for the scanner lock to clear and retry `uninstall.exe /S`; otherwise remove `%LOCALAPPDATA%\Open Desktop AI` and its `HKCU` uninstall key manually.
+- **Rebuild the installer when needed** (gitignored artifact): `npm --prefix desktop run tauri build` with `~/.cargo/bin` on PATH, `NSIS_PATH` set, and a local mirror for the NSIS plugin download on this machine.
