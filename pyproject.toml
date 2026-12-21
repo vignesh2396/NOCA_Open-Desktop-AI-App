@@ -15,6 +15,9 @@ dependencies = [
     "pydantic>=2.10.0",
 ]
 
+[project.scripts]
+oda-host = "open_desktop_ai.host.sidecar:main"
+
 [project.optional-dependencies]
 mcp = [
     "mcp>=1.0.0",

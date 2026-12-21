@@ -18,7 +18,7 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -167,6 +167,9 @@ class OpenDesktopHost:
             on_trigger=lambda reason: self.trigger_emergency_stop(reason),
         )
         self.static_dir = static_dir
+        # Set by the sidecar supervisor entry point; the endpoint is a no-op
+        # (409) when a separate launcher owns the process lifecycle.
+        self.shutdown_callback: Callable[[], None] | None = None
 
         self.lifecycle.add_listener(
             lambda snap: self.events.publish("lifecycle", f"Controller state: {snap.state}", snap.to_dict())
@@ -284,6 +287,13 @@ class OpenDesktopHost:
         async def ping() -> dict[str, Any]:
             # Unauthenticated minimal liveness check (reveals zero secrets or state).
             return {"ok": True, "app": "open-desktop-ai"}
+
+        @app.post("/api/shutdown", dependencies=[Depends(require_auth)])
+        async def shutdown_host() -> dict[str, Any]:
+            if host_ref.shutdown_callback is None:
+                raise HTTPException(status_code=409, detail="Shutdown is managed by the launcher, not the host.")
+            host_ref.shutdown_callback()
+            return {"ok": True}
 
         @app.get("/api/status", dependencies=[Depends(require_auth)])
         async def get_status() -> dict[str, Any]:
