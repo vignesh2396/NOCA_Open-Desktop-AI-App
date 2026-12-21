@@ -9,6 +9,7 @@ import pytest
 
 from open_desktop_ai.automation import (
     ApprovedAppLauncher,
+    ResolvedApp,
     VerifiedTextEntry,
     resolve_approved_app,
 )
@@ -42,7 +43,11 @@ def test_unlisted_app_requires_approval_then_launches():
         safety=guard,
         list_windows_fn=lambda: [],
         popen_fn=popen_mock,
-        installed_resolver=lambda name: Path(r"C:\Program Files\WhatsApp\WhatsApp.exe"),
+        installed_resolver=lambda name: ResolvedApp(
+            app_id="whatsapp",
+            display_name="WhatsApp",
+            executable=Path(r"C:\Program Files\WhatsApp\WhatsApp.exe"),
+        ),
     )
 
     with pytest.raises(DisallowedActionError, match="approval"):
@@ -70,7 +75,47 @@ def test_installed_app_resolution_finds_path_executables(monkeypatch):
         "open_desktop_ai.automation.app_launcher.shutil.which",
         lambda name: r"C:\Tools\whatsapp.exe",
     )
-    assert resolve_installed_app("whatsapp") == Path(r"C:\Tools\whatsapp.exe")
+    resolved = resolve_installed_app("whatsapp")
+    assert resolved.executable == Path(r"C:\Tools\whatsapp.exe")
+    assert resolved.aumid is None
+
+
+def test_installed_app_resolution_finds_msix_apps():
+    from open_desktop_ai.automation.app_launcher import resolve_installed_app
+
+    resolved = resolve_installed_app(
+        "whatsapp",
+        msix_lister=lambda: {"whatsapp": "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"},
+    )
+    assert resolved.aumid == "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"
+    assert resolved.executable is None
+
+
+def test_unlisted_msix_app_launches_via_apps_folder():
+    from open_desktop_ai.automation import ResolvedApp
+
+    guard = SafetyGuard(enabled=True)
+    popen_mock = MagicMock()
+    popen_mock.return_value.pid = 999
+    launcher = ApprovedAppLauncher(
+        safety=guard,
+        list_windows_fn=lambda: [],
+        popen_fn=popen_mock,
+        installed_resolver=lambda name: ResolvedApp(
+            app_id="whatsapp",
+            display_name="WhatsApp",
+            aumid="5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App",
+        ),
+    )
+
+    result = launcher.launch("whatsapp", approved=True, wait_for_window=False)
+
+    assert result.ok is True
+    popen_mock.assert_called_once()
+    assert popen_mock.call_args.args[0] == [
+        "explorer.exe",
+        r"shell:AppsFolder\5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App",
+    ]
 
 
 def test_app_launcher_respects_safety_guard_and_reuses_existing_window():

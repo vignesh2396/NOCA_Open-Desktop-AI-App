@@ -184,6 +184,16 @@ def test_approval_request_endpoint_requires_auth_and_returns_decision():
         assert captured["target_app"] == "whatsapp"
 
 
+def test_desktop_execution_guide_is_shared_by_all_runtimes():
+    from open_desktop_ai.runtimes.base import DESKTOP_EXECUTION_GUIDE, SYSTEM_PROMPT
+    from open_desktop_ai.runtimes.opencode_runtime import compose_instruction
+
+    assert DESKTOP_EXECUTION_GUIDE in SYSTEM_PROMPT
+    composed = compose_instruction("open whatsapp and message vicky")
+    assert "open whatsapp and message vicky" in composed
+    assert DESKTOP_EXECUTION_GUIDE in composed
+
+
 def test_unlisted_app_launch_is_classified_for_approval():
     from open_desktop_ai.security import ActionPolicy, classify_action_policy
 

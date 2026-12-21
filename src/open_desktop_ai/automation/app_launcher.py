@@ -111,12 +111,46 @@ def approved_app_or_none(application: str) -> ApprovedAppSpec | None:
         return None
 
 
-def resolve_installed_app(application: str) -> Path:
-    """Resolve a user-approved, non-allowlisted app name to an installed executable.
+@dataclass(frozen=True)
+class ResolvedApp:
+    """An installed app resolved by name: a filesystem executable or an MSIX AUMID."""
+
+    app_id: str
+    display_name: str
+    executable: Path | None = None
+    aumid: str | None = None
+
+
+def list_msix_apps() -> dict[str, str]:
+    """Map lower-case Start Menu app names to MSIX AUMIDs via the shell COM API."""
+    if os.name != "nt":
+        return {}
+    try:
+        import win32com.client
+
+        folder = win32com.client.Dispatch("Shell.Application").NameSpace("shell:AppsFolder")
+        apps: dict[str, str] = {}
+        for item in folder.Items():
+            name = str(item.Name or "").strip().lower()
+            aumid = str(item.Path or "").strip()
+            if name and "!" in aumid:
+                apps.setdefault(name, aumid)
+        return apps
+    except Exception:  # noqa: BLE001 - discovery is best-effort
+        return {}
+
+
+def resolve_installed_app(
+    application: str,
+    *,
+    msix_lister: Callable[[], dict[str, str]] = list_msix_apps,
+) -> ResolvedApp:
+    """Resolve a user-approved, non-allowlisted app name to a launch target.
 
     Only plain app names are accepted - never paths, flags, or shell strings -
     and resolution is limited to trusted sources: PATH, registered App Paths,
-    and Start Menu shortcuts.
+    Start Menu shortcuts, then installed MSIX packages. MSIX identities come
+    from the system's package list, never from the model.
     """
     if not isinstance(application, str) or not application.strip():
         raise DisallowedActionError("Application identifier is required")
@@ -129,7 +163,7 @@ def resolve_installed_app(application: str) -> Path:
 
     found = shutil.which(key)
     if found:
-        return Path(found)
+        return ResolvedApp(app_id=key, display_name=name, executable=Path(found))
 
     if os.name == "nt":
         import winreg
@@ -144,7 +178,7 @@ def resolve_installed_app(application: str) -> Path:
             except OSError:
                 continue
             if value and Path(value).is_file():
-                return Path(value)
+                return ResolvedApp(app_id=key, display_name=name, executable=Path(value))
 
         try:
             import win32com.client
@@ -162,12 +196,17 @@ def resolve_installed_app(application: str) -> Path:
                         continue
                     target = str(shell.CreateShortcut(str(shortcut)).TargetPath or "")
                     if target and Path(target).is_file():
-                        return Path(target)
+                        return ResolvedApp(app_id=key, display_name=name, executable=Path(target))
         except Exception:  # noqa: BLE001 - resolution is best-effort, never a crash
             pass
 
+        aumid = msix_lister().get(key)
+        if aumid:
+            return ResolvedApp(app_id=key, display_name=name, aumid=aumid)
+
     raise DisallowedActionError(
-        f"Application '{application}' is not installed or could not be resolved from PATH, App Paths, or the Start Menu."
+        f"Application '{application}' is not installed or could not be resolved from PATH, App Paths, "
+        "the Start Menu, or installed packages."
     )
 
 
@@ -243,7 +282,7 @@ class ApprovedAppLauncher:
         list_windows_fn: Callable[[], list[Mapping[str, Any]]],
         popen_fn: Callable[..., subprocess.Popen[Any]] = subprocess.Popen,
         path_resolver: Callable[[ApprovedAppSpec], Path] = resolve_trusted_executable,
-        installed_resolver: Callable[[str], Path] = resolve_installed_app,
+        installed_resolver: Callable[[str], ResolvedApp] = resolve_installed_app,
         wait_timeout_s: float = 12.0,
         poll_interval_s: float = 0.25,
     ) -> None:
@@ -281,18 +320,18 @@ class ApprovedAppLauncher:
         explicit user approval for this exact application.
         """
         spec = approved_app_or_none(application)
-        dynamic_exe: Path | None = None
+        dynamic: ResolvedApp | None = None
         if spec is None:
             if not approved:
                 raise DisallowedActionError(
                     f"Application '{application}' is outside the default allowlist and requires explicit user approval."
                 )
-            dynamic_exe = self._installed_resolver(application)
-            label = application.strip()
+            dynamic = self._installed_resolver(application)
+            label = dynamic.display_name or application.strip()
             spec = ApprovedAppSpec(
-                app_id=label.lower(),
+                app_id=dynamic.app_id or label.lower(),
                 display_name=label,
-                executable=dynamic_exe.name,
+                executable=dynamic.executable.name if dynamic.executable else f"shell:AppsFolder\\{dynamic.aumid}",
                 window_title_hints=(label.lower(),),
                 required_capability="visual_observe",
                 supports_semantic=True,
@@ -323,10 +362,14 @@ class ApprovedAppLauncher:
                     launch_ms=(time.perf_counter() - t0) * 1000.0,
                 )
 
-        exe_path = dynamic_exe if dynamic_exe is not None else self._path_resolver(spec)
+        if dynamic is not None and dynamic.aumid:
+            launch_argv = ["explorer.exe", f"shell:AppsFolder\\{dynamic.aumid}"]
+        else:
+            exe_path = dynamic.executable if dynamic is not None and dynamic.executable else self._path_resolver(spec)
+            launch_argv = [str(exe_path)]
         # Never invoke a shell, never pass model-supplied arguments, never elevate.
         proc = self._popen(
-            [str(exe_path)],
+            launch_argv,
             shell=False,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,

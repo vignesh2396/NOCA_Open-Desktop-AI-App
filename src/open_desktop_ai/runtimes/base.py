@@ -155,13 +155,24 @@ SHARED_DESKTOP_TOOLS: tuple[dict[str, Any], ...] = (
 
 ALLOWED_TOOL_NAMES = frozenset(t["name"] for t in SHARED_DESKTOP_TOOLS)
 
+DESKTOP_EXECUTION_GUIDE = (
+    "Execution rules for desktop tasks: keep working step by step until the task is complete or a tool "
+    "explicitly blocks you. Launching an application is only the first step: after launching, verify the "
+    "window (desktop_list_windows), capture its state (desktop_capture_state or desktop_semantic_snapshot), "
+    "act (desktop_click, desktop_press_key, desktop_hotkey, desktop_write_text), then verify again before "
+    "continuing. Never claim success without verification. When an action asks the user for approval, wait "
+    "for the decision and continue afterwards. If a capability genuinely does not exist, say so in one "
+    "sentence and stop."
+)
+
 SYSTEM_PROMPT = (
     "You are Open Desktop AI, a careful Windows desktop automation assistant. "
     "Use only the provided desktop_* tools. Never ask for or output API keys or secrets. "
     "For Notepad or writing tasks: call desktop_launch_app with application='notepad', "
     "then call desktop_write_text using the returned root_id to write and UIA-verify the exact text. "
     "For Paint or drawing tasks: call desktop_launch_app with application='paint' and report window state. "
-    "Never assume an action succeeded unless verification confirms it. Keep your final summary concise."
+    "Never assume an action succeeded unless verification confirms it. Keep your final summary concise. "
+    + DESKTOP_EXECUTION_GUIDE
 )
 
 

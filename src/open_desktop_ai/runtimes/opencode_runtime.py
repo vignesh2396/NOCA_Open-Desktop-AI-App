@@ -22,6 +22,7 @@ from open_desktop_ai import paths
 from open_desktop_ai.automation import ControllerLifecycleManager
 from open_desktop_ai.runtimes.base import (
     AgentRuntime,
+    DESKTOP_EXECUTION_GUIDE,
     RuntimeContext,
     RuntimeEvent,
     RuntimeHealth,
@@ -139,6 +140,11 @@ def error_event_message(event: dict[str, Any], part: dict[str, Any]) -> str:
     elif isinstance(error, str) and error.strip():
         return error.strip()
     return str(part.get("text") or "OpenCode error")
+
+
+def compose_instruction(instruction: str) -> str:
+    """Prefix a user request with ODA's desktop execution rules for OpenCode."""
+    return f"{DESKTOP_EXECUTION_GUIDE}\n\nUser request: {instruction}"
 
 
 class OpenCodeRuntime(AgentRuntime):
@@ -281,7 +287,7 @@ class OpenCodeRuntime(AgentRuntime):
             cmd.extend(["--session", prior_session])
         # Always archive ephemeral test/automation runs so global OpenCode history stays clean.
         cmd.append("--archived")
-        cmd.append(instruction)
+        cmd.append(compose_instruction(instruction))
 
         await self._event_queue.put(
             RuntimeEvent(
