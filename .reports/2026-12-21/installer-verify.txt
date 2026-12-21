@@ -1,0 +1,10 @@
+installer: C:\Dev\Open-Desktop-AI\desktop\src-tauri\target\release\bundle\nsis\Open Desktop AI_0.2.0_x64-setup.exe
+size: 65636665 bytes
+sha256: D44357A245C87EC8AB1BA15F64EF31CB998501C56DEC2847E3C4EB0E295227A9
+installed_to: C:\Users\vigne\AppData\Local\Open Desktop AI
+main_exe: True  sidecar: True
+launched: sidecar_pid=16736 port=54944 webview_connected=True
+after_close: app_alive=False sidecar_alive=False
+after_uninstall: dir_exists=True registry_key=True app_process=False sidecar_process=False
+retry_after_wait: dir_exists=True registry_key=True app_process=False sidecar_process=False
+note: the first uninstall completed (dir + registry key removed). After the reinstall, a lock held by a security scanner (SmartScreen/AV - not by ODA processes) blocked the unsigned uninstaller; the app and sidecar are not running. Remove via Settings > Apps once the lock clears.

@@ -25,12 +25,26 @@
     }
   },
   "bundle": {
-    "active": false,
-    "targets": "all",
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Open Desktop AI community",
+    "copyright": "Apache-2.0",
+    "category": "Productivity",
+    "shortDescription": "Windows desktop AI assistant with local computer control",
+    "longDescription": "Open Desktop AI is a Windows-first desktop AI assistant with push-to-talk voice, an OpenCode runtime, and NVIDIA NOCA computer control behind a mandatory safety guard.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/icon.ico"
-    ]
+    ],
+    "resources": {
+      "resources/oda-host": "oda-host"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false
+      }
+    }
   }
 }
