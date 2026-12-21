@@ -90,6 +90,8 @@ npm --prefix desktop run build
 cargo build --release --manifest-path desktop/src-tauri/Cargo.toml
 ```
 
+> The Tauri shell builds with the `custom-protocol` feature by default so the compiled UI is embedded in the executable. Use `cargo build --no-default-features ...` only for a dev shell that loads the Vite dev server (`npm --prefix desktop run dev`).
+
 ## Key Architecture Decisions
 
 - **NOCA `computer_controller.exe` (`v0.0.1`):** **ADOPT** (persistent warm loopback HTTPS process, verified via Ed25519 manifest signature — no NOCA source code or binaries committed to Git).

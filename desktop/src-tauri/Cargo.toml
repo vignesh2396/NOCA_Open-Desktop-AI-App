@@ -11,6 +11,13 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[features]
+# Tauri 2 treats a build as "dev" (loads build.devUrl) unless this feature is
+# enabled. Default it on so `cargo build --release` produces the standalone app
+# with the compiled UI embedded; use --no-default-features for dev-server mode.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [dependencies]
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
