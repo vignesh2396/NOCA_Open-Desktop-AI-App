@@ -64,7 +64,9 @@ def _artifact_paths(version: str) -> tuple[Path, Path]:
 
 
 def _write_latest_json(version: str, notes: str, asset: Path, signature: Path) -> Path:
-    asset_url = f"https://github.com/{REPO}/releases/download/v{version}/{quote(asset.name)}"
+    # GitHub rewrites spaces to dots in uploaded asset names.
+    asset_name = asset.name.replace(" ", ".")
+    asset_url = f"https://github.com/{REPO}/releases/download/v{version}/{quote(asset_name)}"
     payload = {
         "version": version,
         "notes": notes,
