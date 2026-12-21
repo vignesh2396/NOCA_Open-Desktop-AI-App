@@ -199,8 +199,43 @@ export default function App() {
     }
   }
 
-  async function handleVoiceToggle() {
-    if (!status) return;
+  async function handleControllerStart() {
+    setError(null);
+    try {
+      const res = await api.startController();
+      if (!res.ok) setError(res.error || "NOCA controller failed to start.");
+      else setNotice("NOCA controller started.");
+      await refreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleControllerStop() {
+    setError(null);
+    try {
+      await api.stopController();
+      setNotice("NOCA controller stopped.");
+      await refreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleControllerSetup() {
+    setError(null);
+    setNotice("Downloading and verifying NVIDIA NOCA controllers…");
+    try {
+      const res = await api.setupController();
+      if (!res.ok) setError(res.error || "NOCA setup failed.");
+      else setNotice(`NOCA controllers verified at ${res.path}`);
+      await refreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleVoiceToggle() {    if (!status) return;
     setError(null);
     setNotice(null);
     setVoiceBusy(true);
@@ -320,6 +355,14 @@ export default function App() {
                 <div className="stat-value" style={{ textTransform: "capitalize" }}>{lcState}</div>
                 <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>
                   Health: {status?.lifecycle.last_health_ok == null ? "Not probed" : status.lifecycle.last_health_ok ? `Healthy (${fmtMs(status.lifecycle.last_health_ms)})` : "Unhealthy"}
+                </div>
+                {status?.lifecycle.last_error && (
+                  <div style={{ fontSize: 12, color: "var(--red)", marginTop: 4 }}>{status.lifecycle.last_error}</div>
+                )}
+                <div className="row" style={{ marginTop: 8, flexWrap: "wrap" }}>
+                  <button className="btn" onClick={handleControllerStart}>Start</button>
+                  <button className="btn" onClick={handleControllerStop}>Stop</button>
+                  <button className="btn" onClick={handleControllerSetup} title="Download and verify the NVIDIA NOCA controllers">Get NOCA</button>
                 </div>
               </div>
               <div className="card" style={{ marginBottom: 0 }}>
@@ -557,7 +600,9 @@ export default function App() {
                   ) : (
                     <div className="row">
                       <span style={{ fontSize: 12.5, color: "var(--muted)", flex: 1 }}>
-                        Uses local isolated MCP workspace. Your global OpenCode config is never modified.
+                        {rt.status === "missing_binary"
+                          ? "OpenCode CLI not found - install OpenCode or add opencode-cli to PATH."
+                          : "Uses local isolated MCP workspace. Your global OpenCode config is never modified."}
                       </span>
                       <button className="btn" onClick={() => handleTestProvider(rt.runtime_id)}>Test OpenCode</button>
                     </div>
@@ -782,6 +827,11 @@ export default function App() {
                 Hex: {status?.voice?.hex_stt_available ? "Ready" : "Not installed"} ·
                 OpenAI: {status?.voice?.openai_stt_available ? "Key set" : "No key"} ·
                 Local TTS: {status?.voice?.local_tts_available ? "Windows SAPI Ready" : "Unavailable"}
+                {!status?.voice?.hex_stt_available && (
+                  <div style={{ marginTop: 4 }}>
+                    Install Hex from https://anoma.ly/hex/ for free local speech recognition (no API key needed).
+                  </div>
+                )}
               </div>
             </div>
           </>

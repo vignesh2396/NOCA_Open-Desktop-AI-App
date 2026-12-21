@@ -195,6 +195,7 @@ export const api = {
   checkControllerHealth: () => req<{ ok: boolean; latency_ms?: number; error?: string }>("/api/controller/health", { method: "POST" }),
   recoverController: () => req<{ ok: boolean; error?: string }>("/api/controller/recover", { method: "POST" }),
   stopController: () => req<{ ok: boolean }>("/api/controller/stop", { method: "POST" }),
+  setupController: () => req<{ ok: boolean; path?: string; error?: string }>("/api/controller/setup", { method: "POST" }),
   execute: (instruction: string, runtime_id: string, session_id: string, model?: string) =>
     req<{ ok: boolean; task: TaskItem }>("/api/execute", {
       method: "POST",

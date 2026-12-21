@@ -30,6 +30,7 @@ from open_desktop_ai.automation import (
     APPROVED_APPS,
     ControllerLifecycleManager,
 )
+from open_desktop_ai.automation.noca_installer import ensure_noca_controllers
 from open_desktop_ai.host.events import EventBus
 from open_desktop_ai.host.sessions import SessionManager
 from open_desktop_ai.runtimes import (
@@ -306,6 +307,22 @@ class OpenDesktopHost:
                 return {"ok": True, "lifecycle": host_ref.lifecycle.snapshot().to_dict(), "startup_ms": round(conn.startup_ms, 2)}
             except Exception as exc:
                 return JSONResponse(status_code=500, content={"ok": False, "error": str(exc), "lifecycle": host_ref.lifecycle.snapshot().to_dict()})
+
+        @app.post("/api/controller/setup", dependencies=[Depends(require_auth)])
+        async def controller_setup() -> dict[str, Any]:
+            def _progress(message: str) -> None:
+                host_ref.events.publish("controller_setup", message)
+
+            try:
+                target = await asyncio.to_thread(
+                    ensure_noca_controllers,
+                    host_ref.lifecycle.controller_dir,
+                    progress=_progress,
+                )
+                return {"ok": True, "path": str(target), "lifecycle": host_ref.lifecycle.snapshot().to_dict()}
+            except Exception as exc:
+                host_ref.events.publish("controller_setup", f"NOCA setup failed: {exc}")
+                return JSONResponse(status_code=500, content={"ok": False, "error": str(exc)})
 
         @app.post("/api/controller/health", dependencies=[Depends(require_auth)])
         async def controller_health() -> dict[str, Any]:

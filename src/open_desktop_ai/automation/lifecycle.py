@@ -109,6 +109,11 @@ class ControllerLifecycleManager:
         self._busy_depth = 0
         self._stale_state_invalidated_at: float | None = None
 
+    @property
+    def controller_dir(self) -> Path | None:
+        """Explicit controller directory, or None when the platform default is used."""
+        return self._controller_dir
+
     def add_listener(self, listener: StateListener) -> None:
         with self._lock:
             self._listeners.append(listener)
