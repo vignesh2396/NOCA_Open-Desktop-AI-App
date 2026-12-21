@@ -188,3 +188,26 @@ def test_host_api_requires_auth_and_never_exposes_byok_secrets():
         assert client.post("/api/safety/stop", headers=headers).status_code == 200
         assert client.post("/api/safety/reset", json={"confirmed_by_operator": False}, headers=headers).status_code == 400
         assert client.post("/api/safety/reset", json={"confirmed_by_operator": True}, headers=headers).status_code == 200
+
+def test_opencode_runtime_error_message_prefers_stderr_then_event_then_exit_code():
+    from open_desktop_ai.runtimes.opencode_runtime import error_event_message, runtime_error_message
+
+    assert runtime_error_message(0, "", "ignored") is None
+    assert runtime_error_message(1, "boom", "event") == "boom"
+    assert runtime_error_message(1, "", "Free usage limit reached") == "Free usage limit reached"
+    assert runtime_error_message(1, "", None) == "OpenCode exited with code 1"
+
+    # Real payload observed from opencode-cli 2.6.6 on a free-model rate limit.
+    evt = {
+        "type": "error",
+        "error": {
+            "type": "provider.free-limit",
+            "message": "Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.",
+            "retryAfterMs": 4086000,
+        },
+    }
+    msg = error_event_message(evt, {})
+    assert "Free usage limit" in msg
+    assert "4086s" in msg
+    assert error_event_message({"type": "error", "error": "plain failure"}, {}) == "plain failure"
+    assert error_event_message({"type": "error"}, {"text": "part failure"}) == "part failure"

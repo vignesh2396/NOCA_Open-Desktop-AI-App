@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-from typing import AsyncIterator
+from typing import Any, AsyncIterator
 
 from open_desktop_ai import paths
 from open_desktop_ai.automation import ControllerLifecycleManager
@@ -39,6 +39,30 @@ def discover_opencode_binary() -> Path | None:
             return path
     found = shutil.which("opencode") or shutil.which("opencode-cli")
     return Path(found) if found else None
+
+
+def runtime_error_message(returncode: int, stderr: str, last_error: str | None) -> str | None:
+    """Best available reason for a failed OpenCode turn."""
+    if returncode == 0:
+        return None
+    if stderr.strip():
+        return stderr.strip()
+    return last_error or f"OpenCode exited with code {returncode}"
+
+
+def error_event_message(event: dict[str, Any], part: dict[str, Any]) -> str:
+    """Human-readable message from OpenCode's JSON error event."""
+    error = event.get("error")
+    if isinstance(error, dict):
+        message = str(error.get("message") or "").strip()
+        retry_ms = error.get("retryAfterMs")
+        if message and isinstance(retry_ms, (int, float)) and retry_ms > 0:
+            message += f" Retry in ~{retry_ms / 1000:.0f}s."
+        if message:
+            return message
+    elif isinstance(error, str) and error.strip():
+        return error.strip()
+    return str(part.get("text") or "OpenCode error")
 
 
 class OpenCodeRuntime(AgentRuntime):
@@ -245,7 +269,7 @@ class OpenCodeRuntime(AgentRuntime):
                     if isinstance(t, str) and t.strip():
                         text_chunks.append(t.strip())
                 elif etype == "error":
-                    msg = str(evt.get("error") or part.get("text") or "OpenCode error")
+                    msg = error_event_message(evt, part)
                     self._last_error = msg
                     await self._event_queue.put(
                         RuntimeEvent(task_id=context.task_id, kind="error", message=msg)
@@ -267,7 +291,7 @@ class OpenCodeRuntime(AgentRuntime):
                     elapsed_ms=(time.perf_counter() - t0) * 1000.0,
                 )
             ok = rc == 0
-            err = None if ok else (stderr_raw or f"OpenCode exited with code {rc}")
+            err = runtime_error_message(rc, stderr_raw, self._last_error)
             if err:
                 self._last_error = err[:400]
             return RuntimeResult(
