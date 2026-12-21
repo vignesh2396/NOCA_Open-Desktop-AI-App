@@ -79,7 +79,7 @@ python scripts/run_batch2_acceptance.py
 ## Launch Native Windows App
 
 ```powershell
-# Runs the compiled Tauri 2 desktop app (open-desktop-ai.exe) with the authenticated loopback host
+# Runs the compiled Tauri 2 desktop app; the shell starts and supervises its own loopback host sidecar
 python scripts/launch_desktop_app.py --auto-start-noca
 ```
 

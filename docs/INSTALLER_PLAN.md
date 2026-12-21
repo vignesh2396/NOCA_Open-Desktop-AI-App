@@ -84,14 +84,15 @@ Work:
 
 ## S4. Rust supervisor
 
-- Pick a free port, generate a token, spawn the sidecar from the resource dir.
-- Read the ready line with a startup timeout; show a native error dialog and
-  exit on failure.
+- Spawn `oda-host.exe serve --port 0 --token <random>` from the resource dir;
+  the sidecar binds an ephemeral port and the supervisor reads the JSON ready
+  line from stdout (30 s timeout) to learn the URL.
 - Store `{url, token}` in Tauri state; `get_host_config` returns it.
-- Shutdown on exit: authenticated shutdown, 5 s grace, kill; Job Object with
-  `KILL_ON_JOB_CLOSE` as the orphan backstop.
-- Rust unit tests for port selection and ready-line parsing; manual integration
-  for the window/host handshake.
+- Shutdown on exit: authenticated `POST /api/shutdown`, 5 s grace, kill;
+  Job Object with `KILL_ON_JOB_CLOSE` as the orphan backstop (verified by
+  hard-killing the desktop process).
+- Rust unit tests for ready-line parsing, token generation, and job-object
+  kill-on-close semantics; manual integration for the window/host handshake.
 
 ## S5. Tauri bundling
 

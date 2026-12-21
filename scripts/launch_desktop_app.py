@@ -1,13 +1,13 @@
 """Launch Open Desktop AI as a standalone Windows desktop application.
 
-Starts the authenticated, loopback-only Python host (127.0.0.1 + random session token)
-serving the compiled React/TypeScript UI (`desktop/dist`), opens either:
-  1. The compiled Tauri 2 native executable (`desktop/src-tauri/target/release/open-desktop-ai.exe`)
-     if present, OR
-  2. A standalone chromeless Microsoft Edge WebView/App window (`--app=...`, no tabs/address bar)
-     using an isolated temporary user profile.
+Preferred: run the compiled Tauri 2 executable
+(`desktop/src-tauri/target/release/open-desktop-ai.exe`), which supervises its
+own authenticated loopback host sidecar.
 
-Closing the desktop window cleanly shuts down the host, global hotkey, and owned NOCA controller.
+Fallback (no Tauri binary, or `--no-window`): start the authenticated,
+loopback-only Python host (127.0.0.1 + random session token) serving the
+compiled React/TypeScript UI (`desktop/dist`) and open a standalone chromeless
+Microsoft Edge WebView/App window (`--app=...`, isolated temporary profile).
 """
 
 from __future__ import annotations
@@ -59,6 +59,19 @@ def main() -> int:
     parser.add_argument("--print-url-file", type=Path, default=None, help="Write authenticated URL to a private temp file")
     args = parser.parse_args()
 
+    tauri_exe = REPO_ROOT / "desktop" / "src-tauri" / "target" / "release" / "open-desktop-ai.exe"
+
+    # Preferred path: the Tauri shell supervises its own host sidecar, so no
+    # Python host or authenticated URL is needed here.
+    if not args.no_window and tauri_exe.is_file():
+        cmd = [str(tauri_exe)]
+        if args.auto_start_noca:
+            cmd.append("--auto-start-noca")
+        print(f"Launching {tauri_exe} (the shell starts its own host sidecar)")
+        return subprocess.Popen(cmd).wait()
+
+    # Fallback / backend-only path: serve the compiled UI from this process and
+    # open it in a chromeless Edge app window when no Tauri binary exists.
     dist_dir = REPO_ROOT / "desktop" / "dist"
     if not (dist_dir / "index.html").is_file():
         print(f"UI build missing at {dist_dir}. Run: npm --prefix desktop run build", file=sys.stderr)
@@ -116,17 +129,10 @@ def main() -> int:
         return 0
 
     edge = _find_edge_binary()
-    tauri_exe = REPO_ROOT / "desktop" / "src-tauri" / "target" / "release" / "open-desktop-ai.exe"
     profile_dir: Path | None = None
 
     try:
-        if tauri_exe.is_file():
-            env = os.environ.copy()
-            env["ODA_HOST_URL"] = base_url
-            env["ODA_SESSION_TOKEN"] = host.session_token
-            proc = subprocess.Popen([str(tauri_exe)], env=env)
-            proc.wait()
-        elif edge is not None:
+        if edge is not None:
             profile_dir = Path(tempfile.mkdtemp(prefix="oda-ui-"))
             proc = subprocess.Popen(
                 [
