@@ -209,10 +209,12 @@ class NocaControllerHost:
             return self._connection
 
         if not self.exe_path.exists():
-            raise FileNotFoundError(
-                f"NOCA computer_controller.exe not found at {self.exe_path}. "
-                "Run: python scripts/setup_noca_controllers.py"
+            hint = (
+                "Use the app's 'Get NOCA' button to download and verify it."
+                if paths.is_frozen()
+                else "Run: python scripts/setup_noca_controllers.py"
             )
+            raise FileNotFoundError(f"NOCA computer_controller.exe not found at {self.exe_path}. {hint}")
         if self.manifest_path.exists():
             verify_noca_manifest(self.manifest_path)
 

@@ -6,6 +6,8 @@ import json
 import sys
 from unittest.mock import MagicMock
 
+import pytest
+
 from open_desktop_ai import paths
 from open_desktop_ai.safety import SafetyGuard
 
@@ -53,6 +55,24 @@ def test_noca_controller_host_uses_paths_default(monkeypatch, tmp_path):
 
     explicit = NocaControllerHost(controller_dir=tmp_path / "custom")
     assert explicit.controller_dir == tmp_path / "custom"
+
+
+def test_missing_controller_message_points_to_get_noca_when_frozen(monkeypatch, tmp_path):
+    from open_desktop_ai.automation.controller_host import NocaControllerHost
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    host = NocaControllerHost(controller_dir=tmp_path / "missing")
+    with pytest.raises(FileNotFoundError, match="Get NOCA"):
+        host.start()
+
+
+def test_missing_controller_message_points_to_script_in_development(monkeypatch, tmp_path):
+    from open_desktop_ai.automation.controller_host import NocaControllerHost
+
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    host = NocaControllerHost(controller_dir=tmp_path / "missing")
+    with pytest.raises(FileNotFoundError, match="setup_noca_controllers.py"):
+        host.start()
 
 
 def test_opencode_mcp_config_is_frozen_safe(monkeypatch, tmp_path):
