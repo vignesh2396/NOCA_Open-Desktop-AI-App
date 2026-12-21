@@ -22,3 +22,4 @@ Current contents:
 | `2026-12-21` | `hex-smoke.txt` | SAPI-synthesized speech -> `HexSTT` end-to-end |
 | `2026-12-21` | `host-standalone-check.txt` | `launch_desktop_app.py --no-window` + ping/status/UI probe |
 | `2026-12-21` | `tauri-embed-check.txt` | Static check that the Tauri exe embeds the compiled UI |
+| `2026-12-21` | `transcripts/` | `python scripts/export_session_transcript.py --out .reports/2026-12-21/transcripts` |
