@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from open_desktop_ai import paths
+
 SUPPORTED_PROVIDERS = ("openai", "anthropic", "gemini")
 
 _TARGET_PREFIX = "OpenDesktopAI/BYOK/"
@@ -129,7 +131,7 @@ class WindowsDpapiBackend:
     name = "windows_dpapi"
 
     def __init__(self, vault_path: Path | None = None) -> None:
-        default_dir = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "OpenDesktopAI"
+        default_dir = paths.data_dir()
         self.vault_path = vault_path or (default_dir / "vault.dpapi.json")
         self._lock = threading.Lock()
         self._crypt32 = ctypes.windll.crypt32

@@ -12,12 +12,12 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
 from typing import AsyncIterator
 
+from open_desktop_ai import paths
 from open_desktop_ai.automation import ControllerLifecycleManager
 from open_desktop_ai.runtimes.base import (
     AgentRuntime,
@@ -105,11 +105,12 @@ class OpenCodeRuntime(AgentRuntime):
     def _write_local_mcp_config(self) -> None:
         assert self._workspace_dir is not None
         conn = self.lifecycle.connection
-        src_dir = str(Path(__file__).resolve().parents[2])
         env_map: dict[str, str] = {
             "ODA_AUTOMATION_ENABLED": "true" if self.safety.enabled else "false",
-            "PYTHONPATH": src_dir,
         }
+        pythonpath = paths.mcp_pythonpath()
+        if pythonpath:
+            env_map["PYTHONPATH"] = pythonpath
         if conn is not None:
             env_map.update(
                 {
@@ -123,7 +124,7 @@ class OpenCodeRuntime(AgentRuntime):
             "mcp": {
                 "open_desktop_ai_noca": {
                     "type": "local",
-                    "command": [sys.executable, "-m", "open_desktop_ai.runtimes.mcp_server"],
+                    "command": paths.mcp_server_command(),
                     "environment": env_map,
                     "enabled": True,
                 }

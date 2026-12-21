@@ -28,6 +28,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
+
+from open_desktop_ai import paths
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -186,8 +188,7 @@ class NocaControllerHost:
                 f"Refusing non-loopback bind host '{host}'. "
                 "Open Desktop AI binds controllers to loopback only."
             )
-        repo_root = Path(__file__).resolve().parents[3]
-        self.controller_dir = controller_dir or (repo_root / ".runtime" / "noca-controllers-v0.0.1")
+        self.controller_dir = controller_dir or paths.default_noca_controller_dir()
         self.exe_path = self.controller_dir / "computer_controller.exe"
         self.manifest_path = self.controller_dir / "manifest.json"
         self.host = host
