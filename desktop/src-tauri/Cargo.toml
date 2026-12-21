@@ -1,6 +1,6 @@
 [package]
 name = "open-desktop-ai"
-version = "0.2.1"
+version = "0.2.2"
 description = "Open Desktop AI — Standalone Windows Desktop Assistant"
 edition = "2021"
 
