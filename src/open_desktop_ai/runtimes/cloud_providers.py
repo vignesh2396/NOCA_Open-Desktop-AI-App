@@ -193,6 +193,16 @@ class OpenAIRuntime(_BaseDirectCloudRuntime):
             self._raise_for_provider_error(resp)
             return True, f"OpenAI authentication verified ({model})."
 
+    async def list_models(self) -> list[str]:
+        api_key = self._api_key_or_error()
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._api_base}/models",
+                headers={"Authorization": f"Bearer {api_key}"},
+            )
+        self._raise_for_provider_error(resp)
+        return sorted(entry["id"] for entry in resp.json().get("data", []) if entry.get("id"))
+
     async def execute(self, instruction: str, context: RuntimeContext) -> RuntimeResult:
         t0 = time.perf_counter()
         model = context.model or self._model
@@ -338,6 +348,16 @@ class AnthropicRuntime(_BaseDirectCloudRuntime):
             )
             self._raise_for_provider_error(resp)
             return True, f"Anthropic authentication verified ({model})."
+
+    async def list_models(self) -> list[str]:
+        api_key = self._api_key_or_error()
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._api_base}/models",
+                headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+            )
+        self._raise_for_provider_error(resp)
+        return [entry["id"] for entry in resp.json().get("data", []) if entry.get("id")]
 
     async def execute(self, instruction: str, context: RuntimeContext) -> RuntimeResult:
         t0 = time.perf_counter()
@@ -504,6 +524,23 @@ class GeminiRuntime(_BaseDirectCloudRuntime):
             )
             self._raise_for_provider_error(resp)
             return True, f"Google Gemini authentication verified ({model})."
+
+    async def list_models(self) -> list[str]:
+        api_key = self._api_key_or_error()
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._api_base}/models",
+                headers={"x-goog-api-key": api_key},
+            )
+        self._raise_for_provider_error(resp)
+        models: list[str] = []
+        for entry in resp.json().get("models", []):
+            if "generateContent" not in (entry.get("supportedGenerationMethods") or []):
+                continue
+            name = str(entry.get("name") or "").removeprefix("models/")
+            if name:
+                models.append(name)
+        return models
 
     async def execute(self, instruction: str, context: RuntimeContext) -> RuntimeResult:
         t0 = time.perf_counter()

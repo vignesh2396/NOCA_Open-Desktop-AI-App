@@ -157,6 +157,77 @@ def test_anthropic_and_gemini_adapters_share_contract():
     assert r_gem.ok is True and r_gem.final_text == "Gemini ready."
 
 
+def test_cloud_runtimes_list_models_from_provider_apis():
+    vault = CredentialVault(backend=InMemoryCredentialBackend())
+    for provider in ("openai", "anthropic", "gemini"):
+        vault.save_key(provider, f"valid-{provider}-key-1234567890")
+    dispatcher = ActionDispatcher(
+        lifecycle=_mock_lifecycle(),
+        safety=SafetyGuard(enabled=True),
+        approvals=ApprovalManager(),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "generativelanguage" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "models": [
+                        {"name": "models/gemini-3.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+                        {"name": "models/gemini-embedding", "supportedGenerationMethods": ["embedContent"]},
+                    ]
+                },
+            )
+        if "anthropic" in url:
+            return httpx.Response(200, json={"data": [{"id": "claude-sonnet-5"}]})
+        return httpx.Response(200, json={"data": [{"id": "gpt-5"}]})
+
+    transport = httpx.MockTransport(handler)
+    openai = OpenAIRuntime(vault=vault, dispatcher=dispatcher, transport=transport)
+    anthropic = AnthropicRuntime(vault=vault, dispatcher=dispatcher, transport=transport)
+    gemini = GeminiRuntime(vault=vault, dispatcher=dispatcher, transport=transport)
+
+    assert asyncio.run(openai.list_models()) == ["gpt-5"]
+    assert asyncio.run(anthropic.list_models()) == ["claude-sonnet-5"]
+    # Gemini keeps only generateContent models and strips the "models/" prefix.
+    assert asyncio.run(gemini.list_models()) == ["gemini-3.5-flash-lite"]
+
+
+def test_list_models_without_key_reports_configuration_error():
+    vault = CredentialVault(backend=InMemoryCredentialBackend())
+    dispatcher = ActionDispatcher(
+        lifecycle=_mock_lifecycle(),
+        safety=SafetyGuard(enabled=True),
+        approvals=ApprovalManager(),
+    )
+    runtime = OpenAIRuntime(vault=vault, dispatcher=dispatcher)
+    with pytest.raises(RuntimeError, match="No API key"):
+        asyncio.run(runtime.list_models())
+
+
+def test_provider_models_endpoint_requires_auth_and_handles_unknown():
+    vault = CredentialVault(backend=InMemoryCredentialBackend())
+    host = OpenDesktopHost(vault=vault, enable_hotkey=False)
+    app = host.build_app()
+    with TestClient(app) as client:
+        assert client.get("/api/providers/gemini/models").status_code == 401
+        headers = {AUTH_HEADER: host.session_token}
+        assert client.get("/api/providers/nope/models", headers=headers).status_code == 404
+
+        async def _fake_models() -> list[str]:
+            return ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
+
+        original = host.runtimes["gemini"].list_models
+        host.runtimes["gemini"].list_models = _fake_models  # type: ignore[method-assign]
+        try:
+            resp = client.get("/api/providers/gemini/models", headers=headers)
+        finally:
+            host.runtimes["gemini"].list_models = original  # type: ignore[method-assign]
+        assert resp.status_code == 200
+        assert resp.json()["models"] == ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
+
+
 def test_gemini_empty_response_is_reported():
     vault = CredentialVault(backend=InMemoryCredentialBackend())
     vault.save_key("gemini", "AIzaSyValidMockKey1234567890")

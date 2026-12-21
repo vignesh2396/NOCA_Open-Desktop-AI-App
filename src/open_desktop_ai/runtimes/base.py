@@ -295,3 +295,7 @@ class AgentRuntime(abc.ABC):
 
     @abc.abstractmethod
     def health(self) -> RuntimeHealth: ...
+
+    async def list_models(self) -> list[str]:
+        """Model identifiers this runtime can use (discovery where supported)."""
+        return [self.default_model]

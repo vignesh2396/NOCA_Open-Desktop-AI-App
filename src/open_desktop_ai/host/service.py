@@ -40,6 +40,7 @@ from open_desktop_ai.runtimes import (
     GeminiRuntime,
     OpenAIRuntime,
     OpenCodeRuntime,
+    ProviderAuthError,
     RuntimeContext,
 )
 from open_desktop_ai.safety import SafetyGuard
@@ -506,6 +507,19 @@ class OpenDesktopHost:
             if isinstance(rt, (OpenAIRuntime, AnthropicRuntime, GeminiRuntime)):
                 return await rt.test_connection(model=req.model)
             return {"ok": rt.health().available, "provider": provider, "message": rt.health().status}
+
+        @app.get("/api/providers/{provider}/models", dependencies=[Depends(require_auth)])
+        async def list_provider_models(provider: str) -> dict[str, Any]:
+            rt = host_ref.runtimes.get(provider)
+            if rt is None:
+                raise HTTPException(status_code=404, detail=f"Unknown provider '{provider}'")
+            try:
+                models = await rt.list_models()
+            except ProviderAuthError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=str(exc) or type(exc).__name__) from exc
+            return {"provider": provider, "models": models, "default_model": rt.default_model}
 
         @app.get("/api/activity", dependencies=[Depends(require_auth)])
         async def get_activity(limit: int = 100) -> dict[str, Any]:

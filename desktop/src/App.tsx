@@ -50,7 +50,8 @@ export default function App() {
   // Command composer state
   const [instruction, setInstruction] = useState("");
   const [runtimeId, setRuntimeId] = useState("opencode");
-  const [modelId, setModelId] = useState("");
+  const [modelSelections, setModelSelections] = useState<Record<string, string>>({});
+  const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
 
   // BYOK form state (cleared immediately after save; never populated from backend)
@@ -144,6 +145,27 @@ export default function App() {
     }
   }
 
+  // Load the model list whenever the runtime changes and the host is reachable.
+  useEffect(() => {
+    if (!connected) return;
+    let active = true;
+    setAvailableModels([]);
+    api
+      .listModels(runtimeId)
+      .then((res) => {
+        if (active) setAvailableModels(res.models);
+      })
+      .catch(() => {
+        if (active) setAvailableModels([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [runtimeId, connected]);
+
+  const modelId = modelSelections[runtimeId] ?? "";
+  const activeRuntime = (status?.runtimes || []).find((rt) => rt.runtime_id === runtimeId);
+  const effectiveModel = modelId || activeRuntime?.default_model || "runtime default";
   const activeTask = tasks.find((t) => t.status === "running") || tasks[0] || null;
   const pendingApprovals = approvals.filter((a) => a.status === "pending");
 
@@ -451,14 +473,25 @@ export default function App() {
                     ))}
                   </select>
                   <input
+                    list="model-options"
                     value={modelId}
-                    onChange={(e) => setModelId(e.target.value)}
+                    onChange={(e) => setModelSelections((prev) => ({ ...prev, [runtimeId]: e.target.value }))}
                     aria-label="Model override"
-                    placeholder={`Model (default: ${(status?.runtimes || []).find((rt) => rt.runtime_id === runtimeId)?.default_model || "runtime default"})`}
-                    title="Optional model override for this instruction, e.g. opencode/deepseek-v4.1-flash-free or a model from a provider connected to OpenCode"
+                    placeholder={`Model (default: ${activeRuntime?.default_model || "runtime default"})`}
+                    title="Pick a model discovered from the provider, or type any model id. Empty = runtime default."
                     style={{ flex: 1 }}
                   />
+                  <datalist id="model-options">
+                    {availableModels.map((m) => (
+                      <option key={m} value={m} />
+                    ))}
+                  </datalist>
                 </div>
+              </div>
+              <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 6 }}>
+                Active model: <span className="mono">{effectiveModel}</span>
+                {modelId ? " (override)" : " (runtime default)"}
+                {availableModels.length > 0 ? ` · ${availableModels.length} model(s) discovered` : ""}
               </div>
               <textarea
                 rows={4}

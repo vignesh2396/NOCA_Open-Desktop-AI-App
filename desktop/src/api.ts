@@ -235,6 +235,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify({}),
     }),
+  listModels: (provider: string) =>
+    req<{ provider: string; models: string[]; default_model: string }>(`/api/providers/${provider}/models`),
   getActivity: () => req<{ events: HostEventItem[]; audit: AuditItem[]; tasks: TaskItem[] }>("/api/activity"),
   updateSettings: (payload: { allow_background_screen_monitoring?: boolean; default_runtime?: string; hotkey?: string }) =>
     req<{ ok: boolean }>("/api/settings", {
