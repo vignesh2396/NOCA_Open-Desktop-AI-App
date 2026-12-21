@@ -41,3 +41,6 @@ desktop/node_modules/
 desktop/dist/
 desktop/src-tauri/target/
 desktop/src-tauri/gen/
+
+# Staged frozen sidecar (built by scripts/build_sidecar.py)
+desktop/src-tauri/resources/oda-host/
