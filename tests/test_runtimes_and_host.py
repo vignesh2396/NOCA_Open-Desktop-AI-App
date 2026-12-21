@@ -129,6 +129,104 @@ def test_openai_runtime_mocked_tool_loop_and_invalid_key():
     assert res_ok.final_text == "Done listing windows."
 
 
+def test_large_output_line_is_readable_with_runtime_limit():
+    import sys as _sys
+
+    from open_desktop_ai.runtimes.opencode_runtime import _STDOUT_LINE_LIMIT
+
+    async def scenario():
+        proc = await asyncio.create_subprocess_exec(
+            _sys.executable,
+            "-c",
+            "print('x' * 200000)",
+            stdout=asyncio.subprocess.PIPE,
+            limit=_STDOUT_LINE_LIMIT,
+        )
+        assert proc.stdout is not None
+        line = await proc.stdout.readline()
+        await proc.wait()
+        return line
+
+    line = asyncio.run(scenario())
+    assert len(line) >= 200000
+
+
+def test_opencode_runtime_uses_large_stdout_line_limit(monkeypatch, tmp_path):
+    from open_desktop_ai.runtimes.opencode_runtime import _STDOUT_LINE_LIMIT, OpenCodeRuntime
+
+    captured: dict = {}
+
+    class _Stdout:
+        async def readline(self):
+            return b""
+
+    class _Stderr:
+        async def read(self):
+            return b""
+
+    class _Proc:
+        stdout = _Stdout()
+        stderr = _Stderr()
+        returncode = 1
+
+        def terminate(self):
+            return None
+
+        async def wait(self):
+            return 1
+
+    async def fake_exec(*argv, **kwargs):
+        captured.update(kwargs)
+        return _Proc()
+
+    monkeypatch.setattr("open_desktop_ai.runtimes.opencode_runtime.asyncio.create_subprocess_exec", fake_exec)
+    binary = tmp_path / "opencode-cli.exe"
+    binary.write_bytes(b"x")
+    runtime = OpenCodeRuntime(lifecycle=MagicMock(connection=None), safety=SafetyGuard(enabled=True), binary_path=binary)
+
+    result = asyncio.run(runtime.execute("hi", RuntimeContext(task_id="t", session_id="s")))
+
+    assert result.ok is False
+    assert captured["limit"] == _STDOUT_LINE_LIMIT
+    # OpenCode streams big tool results as single JSON lines.
+    assert _STDOUT_LINE_LIMIT >= 16 * 1024 * 1024
+
+
+def test_opencode_runtime_reports_oversized_output_line(monkeypatch, tmp_path):
+    from open_desktop_ai.runtimes.opencode_runtime import OpenCodeRuntime
+
+    class _Stdout:
+        async def readline(self):
+            raise ValueError("Separator is not found, and chunk exceed the limit")
+
+    class _Proc:
+        stdout = _Stdout()
+        stderr = None
+        returncode = None
+
+        def terminate(self):
+            return None
+
+        def kill(self):
+            return None
+
+        async def wait(self):
+            return 1
+
+    async def fake_exec(*argv, **kwargs):
+        return _Proc()
+
+    monkeypatch.setattr("open_desktop_ai.runtimes.opencode_runtime.asyncio.create_subprocess_exec", fake_exec)
+    binary = tmp_path / "opencode-cli.exe"
+    binary.write_bytes(b"x")
+    runtime = OpenCodeRuntime(lifecycle=MagicMock(connection=None), safety=SafetyGuard(enabled=True), binary_path=binary)
+
+    result = asyncio.run(runtime.execute("hi", RuntimeContext(task_id="t", session_id="s")))
+
+    assert result.ok is False
+    assert "exceeded" in (result.error or "").lower()
+
+
 def test_anthropic_and_gemini_adapters_share_contract():
     vault = CredentialVault(backend=InMemoryCredentialBackend())
     vault.save_key("anthropic", "sk-ant-valid-mock-123456")
@@ -475,3 +573,4 @@ def test_opencode_runtime_error_message_prefers_stderr_then_event_then_exit_code
     assert "4086s" in msg
     assert error_event_message({"type": "error", "error": "plain failure"}, {}) == "plain failure"
     assert error_event_message({"type": "error"}, {"text": "part failure"}) == "part failure"
+

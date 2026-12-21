@@ -31,6 +31,11 @@ from open_desktop_ai.runtimes.base import (
 from open_desktop_ai.safety import SafetyGuard
 
 
+# OpenCode streams large tool results as single JSON lines; asyncio's default
+# 64 KiB StreamReader limit raised "Separator is not found" mid-turn.
+_STDOUT_LINE_LIMIT = 16 * 1024 * 1024
+
+
 def discover_opencode_binary() -> Path | None:
     """Locate the installed OpenCode CLI without modifying global config."""
     candidates = [
@@ -304,6 +309,7 @@ class OpenCodeRuntime(AgentRuntime):
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=_STDOUT_LINE_LIMIT,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         self._active_procs[context.task_id] = proc
@@ -329,6 +335,11 @@ class OpenCodeRuntime(AgentRuntime):
                     raw_line = await asyncio.wait_for(proc.stdout.readline(), timeout=min(remaining, 1.0))
                 except asyncio.TimeoutError:
                     continue
+                except ValueError as exc:
+                    proc.terminate()
+                    raise RuntimeError(
+                        f"OpenCode output line exceeded the {_STDOUT_LINE_LIMIT // (1024 * 1024)} MiB limit: {exc}"
+                    ) from exc
                 if not raw_line:
                     break
                 line = raw_line.decode("utf-8", errors="replace").strip()
