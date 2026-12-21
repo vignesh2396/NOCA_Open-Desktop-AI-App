@@ -103,15 +103,19 @@ class HexSTT(STTProvider):
         return shutil.which(self._hex_bin) is not None
 
     async def _terminate(self, proc: asyncio.subprocess.Process) -> None:
-        """Kill the child and reap it without outliving the timeout/cancel."""
+        """Kill the child, then drain/close its pipes so they are not left to GC."""
         try:
             proc.kill()
         except ProcessLookupError:
             return
         try:
-            await asyncio.wait_for(proc.wait(), timeout=self._REAP_TIMEOUT_S)
+            # communicate() reads the pipes to EOF; that is what lets the
+            # proactor close the transports instead of warning later in __del__.
+            await asyncio.wait_for(proc.communicate(), timeout=self._REAP_TIMEOUT_S)
         except (TimeoutError, asyncio.CancelledError):
-            _log.warning("Hex process %s did not exit after kill", proc.pid)
+            _log.warning("Hex process %s did not close cleanly after kill", proc.pid)
+        except Exception as exc:  # noqa: BLE001 - cleanup must never mask the stop
+            _log.warning("Hex process cleanup error: %s", exc)
 
     async def _run_hex(self, argv: list[str], timeout_s: float) -> tuple[int, str, str]:
         # Windows PATH entries like hex.COM are not found by CreateProcess

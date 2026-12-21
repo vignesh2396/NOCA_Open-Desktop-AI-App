@@ -389,15 +389,16 @@ def test_hex_stt_cancellation_kills_subprocess_and_cleans_temp_file(monkeypatch)
     class _HangingProc:
         returncode = None
         killed = False
+        communicate_calls = 0
 
         async def communicate(self):
-            await asyncio.sleep(3600)
+            self.communicate_calls += 1
+            if not self.killed:
+                await asyncio.sleep(3600)
+            return b"", b""
 
         def kill(self):
             self.killed = True
-
-        async def wait(self):
-            return 0
 
     proc = _HangingProc()
 
@@ -418,6 +419,7 @@ def test_hex_stt_cancellation_kills_subprocess_and_cleans_temp_file(monkeypatch)
     asyncio.run(_scenario())
 
     assert proc.killed is True, "cancelling transcription must kill the Hex subprocess"
+    assert proc.communicate_calls >= 2, "pipes must be drained after the kill"
     assert paths and not os.path.exists(paths[0]), "temporary audio must be removed"
 
 
