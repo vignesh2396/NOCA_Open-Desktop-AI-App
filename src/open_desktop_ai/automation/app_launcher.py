@@ -12,6 +12,7 @@ Security guarantees:
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import time
 from dataclasses import dataclass
@@ -102,6 +103,74 @@ def resolve_approved_app(application: str) -> ApprovedAppSpec:
     return APPROVED_APPS[app_id]
 
 
+def approved_app_or_none(application: str) -> ApprovedAppSpec | None:
+    """Return the allowlisted spec, or None when the app needs user approval."""
+    try:
+        return resolve_approved_app(application)
+    except DisallowedActionError:
+        return None
+
+
+def resolve_installed_app(application: str) -> Path:
+    """Resolve a user-approved, non-allowlisted app name to an installed executable.
+
+    Only plain app names are accepted - never paths, flags, or shell strings -
+    and resolution is limited to trusted sources: PATH, registered App Paths,
+    and Start Menu shortcuts.
+    """
+    if not isinstance(application, str) or not application.strip():
+        raise DisallowedActionError("Application identifier is required")
+    name = application.strip()
+    key = name.lower()
+    if any(ch in key for ch in ("/", "\\", ";", "&", "|", "`", "$", "\n", "\r", "..")):
+        raise DisallowedActionError(
+            f"Refusing non-allowlisted application string '{application}'. Use a plain installed app name."
+        )
+
+    found = shutil.which(key)
+    if found:
+        return Path(found)
+
+    if os.name == "nt":
+        import winreg
+
+        exe_name = key if key.endswith(".exe") else f"{key}.exe"
+        for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            try:
+                with winreg.OpenKey(
+                    hive, rf"Software\Microsoft\Windows\CurrentVersion\App Paths\{exe_name}"
+                ) as reg_key:
+                    value, _ = winreg.QueryValueEx(reg_key, "")
+            except OSError:
+                continue
+            if value and Path(value).is_file():
+                return Path(value)
+
+        try:
+            import win32com.client
+
+            shell = win32com.client.Dispatch("WScript.Shell")
+            menu_dirs = [
+                Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs",
+                Path(os.environ.get("PROGRAMDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs",
+            ]
+            for menu in menu_dirs:
+                if not menu.is_dir():
+                    continue
+                for shortcut in menu.rglob("*.lnk"):
+                    if key not in shortcut.stem.lower():
+                        continue
+                    target = str(shell.CreateShortcut(str(shortcut)).TargetPath or "")
+                    if target and Path(target).is_file():
+                        return Path(target)
+        except Exception:  # noqa: BLE001 - resolution is best-effort, never a crash
+            pass
+
+    raise DisallowedActionError(
+        f"Application '{application}' is not installed or could not be resolved from PATH, App Paths, or the Start Menu."
+    )
+
+
 def resolve_trusted_executable(spec: ApprovedAppSpec) -> Path:
     """Resolve an approved executable to its trusted Windows system path."""
     sys_root = Path(os.environ.get("SystemRoot") or r"C:\Windows")
@@ -174,6 +243,7 @@ class ApprovedAppLauncher:
         list_windows_fn: Callable[[], list[Mapping[str, Any]]],
         popen_fn: Callable[..., subprocess.Popen[Any]] = subprocess.Popen,
         path_resolver: Callable[[ApprovedAppSpec], Path] = resolve_trusted_executable,
+        installed_resolver: Callable[[str], Path] = resolve_installed_app,
         wait_timeout_s: float = 12.0,
         poll_interval_s: float = 0.25,
     ) -> None:
@@ -181,6 +251,7 @@ class ApprovedAppLauncher:
         self._list_windows = list_windows_fn
         self._popen = popen_fn
         self._path_resolver = path_resolver
+        self._installed_resolver = installed_resolver
         self._wait_timeout_s = wait_timeout_s
         self._poll_interval_s = poll_interval_s
         self._owned_pids: list[int] = []
@@ -202,9 +273,31 @@ class ApprovedAppLauncher:
         *,
         reuse_existing: bool = True,
         wait_for_window: bool = True,
+        approved: bool = False,
     ) -> LaunchResult:
-        """Validate allowlist, pass SafetyGuard, reuse or launch app, and confirm window exists."""
-        spec = resolve_approved_app(application)
+        """Validate the app, pass SafetyGuard, reuse or launch it, and confirm the window.
+
+        Apps outside the default allowlist are refused unless the caller has an
+        explicit user approval for this exact application.
+        """
+        spec = approved_app_or_none(application)
+        dynamic_exe: Path | None = None
+        if spec is None:
+            if not approved:
+                raise DisallowedActionError(
+                    f"Application '{application}' is outside the default allowlist and requires explicit user approval."
+                )
+            dynamic_exe = self._installed_resolver(application)
+            label = application.strip()
+            spec = ApprovedAppSpec(
+                app_id=label.lower(),
+                display_name=label,
+                executable=dynamic_exe.name,
+                window_title_hints=(label.lower(),),
+                required_capability="visual_observe",
+                supports_semantic=True,
+                relative_dirs=(),
+            )
         self.safety.check_action(
             "launch_app",
             details={"application": spec.app_id, "executable": spec.executable, "reuse_existing": reuse_existing},
@@ -230,7 +323,7 @@ class ApprovedAppLauncher:
                     launch_ms=(time.perf_counter() - t0) * 1000.0,
                 )
 
-        exe_path = self._path_resolver(spec)
+        exe_path = dynamic_exe if dynamic_exe is not None else self._path_resolver(spec)
         # Never invoke a shell, never pass model-supplied arguments, never elevate.
         proc = self._popen(
             [str(exe_path)],

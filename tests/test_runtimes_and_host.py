@@ -157,6 +157,94 @@ def test_anthropic_and_gemini_adapters_share_contract():
     assert r_gem.ok is True and r_gem.final_text == "Gemini ready."
 
 
+def test_approval_request_endpoint_requires_auth_and_returns_decision():
+    vault = CredentialVault(backend=InMemoryCredentialBackend())
+    host = OpenDesktopHost(vault=vault, enable_hotkey=False)
+    captured: dict = {}
+
+    def fake_request_and_wait(*, action, target_app, arguments, reason):
+        captured.update(action=action, target_app=target_app, arguments=arguments, reason=reason)
+        return True, MagicMock(id="apr_1", status="approved", digest="abc")
+
+    host.approvals.request_and_wait = fake_request_and_wait  # type: ignore[method-assign]
+    app = host.build_app()
+    with TestClient(app) as client:
+        payload = {
+            "action": "launch_app_unlisted",
+            "target_app": "whatsapp",
+            "arguments": {"application": "whatsapp"},
+            "reason": "test",
+        }
+        assert client.post("/api/approvals/request", json=payload).status_code == 401
+        resp = client.post(
+            "/api/approvals/request", json=payload, headers={AUTH_HEADER: host.session_token}
+        )
+        assert resp.status_code == 200
+        assert resp.json() == {"ok": True, "id": "apr_1", "status": "approved", "digest": "abc"}
+        assert captured["target_app"] == "whatsapp"
+
+
+def test_unlisted_app_launch_is_classified_for_approval():
+    from open_desktop_ai.security import ActionPolicy, classify_action_policy
+
+    policy, reason = classify_action_policy("launch_app_unlisted", {"application": "whatsapp"})
+    assert policy is ActionPolicy.REQUIRE_APPROVAL
+    assert "whatsapp" in reason.lower()
+
+
+def test_dispatcher_prompts_approval_for_unlisted_app_launch():
+    safety = SafetyGuard(enabled=True)
+    approvals = MagicMock()
+    approvals.request_and_wait.return_value = (True, MagicMock(status="approved", id="apr_1"))
+    launcher = MagicMock()
+    launcher.launch.return_value = MagicMock(ok=True, to_dict=lambda: {"ok": True})
+    dispatcher = ActionDispatcher(
+        lifecycle=_mock_lifecycle(),
+        safety=safety,
+        approvals=approvals,
+        launcher=launcher,
+    )
+
+    result = dispatcher.dispatch(
+        StructuredActionRequest(
+            task_id="t1",
+            tool_name="desktop_launch_app",
+            arguments={"application": "whatsapp"},
+            runtime_id="opencode",
+        )
+    )
+
+    assert result.ok is True
+    approvals.request_and_wait.assert_called_once()
+    launcher.launch.assert_called_once_with("whatsapp", reuse_existing=True, approved=True)
+
+
+def test_dispatcher_rejection_blocks_unlisted_app_launch():
+    safety = SafetyGuard(enabled=True)
+    approvals = MagicMock()
+    approvals.request_and_wait.return_value = (False, MagicMock(status="rejected", id="apr_2"))
+    launcher = MagicMock()
+    dispatcher = ActionDispatcher(
+        lifecycle=_mock_lifecycle(),
+        safety=safety,
+        approvals=approvals,
+        launcher=launcher,
+    )
+
+    result = dispatcher.dispatch(
+        StructuredActionRequest(
+            task_id="t2",
+            tool_name="desktop_launch_app",
+            arguments={"application": "whatsapp"},
+            runtime_id="opencode",
+        )
+    )
+
+    assert result.ok is False
+    assert result.error_type == "ApprovalRequiredError"
+    launcher.launch.assert_not_called()
+
+
 def test_cloud_runtimes_list_models_from_provider_apis():
     vault = CredentialVault(backend=InMemoryCredentialBackend())
     for provider in ("openai", "anthropic", "gemini"):
@@ -291,12 +379,9 @@ def test_gemini_tool_declarations_strip_unsupported_json_schema_keys():
     # Gemini rejects additionalProperties/unknown JSON Schema fields with HTTP 400.
     assert "additionalProperties" not in json.dumps(declarations)
     launch = next(d for d in declarations if d["name"] == "desktop_launch_app")
-    assert launch["parameters"]["properties"]["application"]["enum"] == [
-        "notepad",
-        "paint",
-        "calculator",
-        "explorer",
-    ]
+    application = launch["parameters"]["properties"]["application"]
+    assert application["type"] == "string"
+    assert "approval" in application["description"].lower()
     assert launch["parameters"]["required"] == ["application"]
 
 

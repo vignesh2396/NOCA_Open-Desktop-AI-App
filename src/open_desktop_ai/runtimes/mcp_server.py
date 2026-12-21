@@ -14,8 +14,10 @@ Environment variables (provided by the launching host process, never committed):
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from typing import Any
 
+import httpx
 from mcp.server.fastmcp import FastMCP
 
 from open_desktop_ai.automation import (
@@ -23,8 +25,63 @@ from open_desktop_ai.automation import (
     NocaComputerClient,
     NocaControllerError,
     VerifiedTextEntry,
+    approved_app_or_none,
 )
 from open_desktop_ai.safety import SafetyError, SafetyGuard
+
+# Mirrors open_desktop_ai.host.service.AUTH_HEADER without importing the host
+# package (which would drag FastAPI into the MCP child).
+AUTH_HEADER = "X-ODA-Session-Token"
+
+
+def _request_host_approval(action: str, target_app: str, arguments: dict[str, Any], reason: str) -> bool:
+    """Ask the desktop host to show an Allow/Deny prompt. False when unavailable."""
+    base_url = os.environ.get("ODA_HOST_URL")
+    token = os.environ.get("ODA_HOST_TOKEN")
+    if not base_url or not token:
+        return False
+    try:
+        resp = httpx.post(
+            f"{base_url.rstrip('/')}/api/approvals/request",
+            headers={AUTH_HEADER: token},
+            json={"action": action, "target_app": target_app, "arguments": arguments, "reason": reason},
+            timeout=130.0,
+        )
+        resp.raise_for_status()
+        return bool(resp.json().get("ok"))
+    except (httpx.HTTPError, ValueError):
+        return False
+
+
+def launch_with_approval(
+    app_launcher: ApprovedAppLauncher,
+    application: str,
+    *,
+    reuse_existing: bool,
+    approval_fn: Callable[..., bool] = _request_host_approval,
+) -> dict[str, Any]:
+    """Launch an app, asking the user first when it is outside the allowlist."""
+    approved = False
+    if approved_app_or_none(application) is None:
+        approved = approval_fn(
+            "launch_app_unlisted",
+            application,
+            {"application": application},
+            f"Launch '{application}' outside the default allowlist",
+        )
+        if not approved:
+            return {
+                "ok": False,
+                "error_type": "ApprovalRequiredError",
+                "message": f"Launching '{application}' requires user approval, and it was not granted.",
+            }
+    try:
+        return {
+            "ok": True,
+            "data": app_launcher.launch(application, reuse_existing=reuse_existing, approved=approved).to_dict(),
+        }
+    except (SafetyError, NocaControllerError, ValueError, FileNotFoundError) as exc:
+        return {"ok": False, "error_type": type(exc).__name__, "message": str(exc)}
 
 
 def _build_runtime() -> tuple[SafetyGuard, NocaComputerClient]:
@@ -78,8 +135,8 @@ def create_mcp_server(
 
     @mcp.tool()
     def desktop_launch_app(application: str, reuse_existing: bool = True) -> dict[str, Any]:
-        """Launch an approved Windows app ONLY (notepad, paint, calculator, explorer). No paths or shell commands."""
-        return _safe_call(lambda: app_launcher.launch(application, reuse_existing=reuse_existing).to_dict())
+        """Launch a Windows app. Allowlisted apps run directly; others ask the user for approval."""
+        return launch_with_approval(app_launcher, application, reuse_existing=reuse_existing)
 
     @mcp.tool()
     def desktop_write_text(

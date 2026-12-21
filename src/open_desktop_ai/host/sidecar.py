@@ -63,6 +63,7 @@ def _serve(args: argparse.Namespace) -> int:
         "url": f"http://127.0.0.1:{_bound_port(server)}",
         "pid": os.getpid(),
     }
+    host.public_url = str(ready["url"])
     if generated_token:
         # Only echo a token we generated ourselves; a supervisor-supplied token
         # stays in memory and is never written to stdout.

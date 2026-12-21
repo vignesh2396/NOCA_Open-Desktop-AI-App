@@ -34,6 +34,45 @@ def test_app_allowlist_blocks_arbitrary_paths_and_shell_strings():
     assert resolve_approved_app("explorer").executable == "explorer.exe"
 
 
+def test_unlisted_app_requires_approval_then_launches():
+    guard = SafetyGuard(enabled=True)
+    popen_mock = MagicMock()
+    popen_mock.return_value.pid = 777
+    launcher = ApprovedAppLauncher(
+        safety=guard,
+        list_windows_fn=lambda: [],
+        popen_fn=popen_mock,
+        installed_resolver=lambda name: Path(r"C:\Program Files\WhatsApp\WhatsApp.exe"),
+    )
+
+    with pytest.raises(DisallowedActionError, match="approval"):
+        launcher.launch("whatsapp")
+
+    res = launcher.launch("whatsapp", approved=True, wait_for_window=False)
+    assert res.ok is True
+    assert res.app_id == "whatsapp"
+    popen_mock.assert_called_once()
+    assert popen_mock.call_args.args[0] == [r"C:\Program Files\WhatsApp\WhatsApp.exe"]
+
+
+def test_installed_app_resolution_rejects_paths_and_shell_strings():
+    from open_desktop_ai.automation.app_launcher import resolve_installed_app
+
+    for bad in (r"C:\Windows\System32\cmd.exe", "whatsapp && whoami", r"..\evil.exe", "whatsapp;calc", ""):
+        with pytest.raises(DisallowedActionError):
+            resolve_installed_app(bad)
+
+
+def test_installed_app_resolution_finds_path_executables(monkeypatch):
+    from open_desktop_ai.automation.app_launcher import resolve_installed_app
+
+    monkeypatch.setattr(
+        "open_desktop_ai.automation.app_launcher.shutil.which",
+        lambda name: r"C:\Tools\whatsapp.exe",
+    )
+    assert resolve_installed_app("whatsapp") == Path(r"C:\Tools\whatsapp.exe")
+
+
 def test_app_launcher_respects_safety_guard_and_reuses_existing_window():
     guard = SafetyGuard(enabled=False)
     launcher = ApprovedAppLauncher(

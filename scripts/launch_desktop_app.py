@@ -113,6 +113,7 @@ def main() -> int:
         return 1
 
     launch_url = f"{base_url}/#token={host.session_token}"
+    host.public_url = base_url
     if args.print_url_file is not None:
         args.print_url_file.write_text(launch_url, encoding="utf-8")
 

@@ -21,6 +21,7 @@ from open_desktop_ai.automation import (
     ControllerLifecycleManager,
     NocaControllerError,
     VerifiedTextEntry,
+    approved_app_or_none,
 )
 from open_desktop_ai.runtimes.base import (
     ALLOWED_TOOL_NAMES,
@@ -80,7 +81,10 @@ class ActionDispatcher:
         if tool_name == "desktop_hotkey":
             return "keyboard_hotkey", {"keys": list(args.get("keys") or [])}
         if tool_name == "desktop_launch_app":
-            return "launch_app", {"application": args.get("application")}
+            application = str(args.get("application") or "")
+            if approved_app_or_none(application) is None:
+                return "launch_app_unlisted", {"application": application}
+            return "launch_app", {"application": application}
         if tool_name == "desktop_write_text":
             return "keyboard_type", {"text_len": len(str(args.get("text") or ""))}
         if tool_name == "desktop_click":
@@ -251,6 +255,7 @@ class ActionDispatcher:
             out = self.launcher.launch(
                 str(args["application"]),
                 reuse_existing=bool(args.get("reuse_existing", True)),
+                approved=approved,
             )
             return out.to_dict(), out.ok
 

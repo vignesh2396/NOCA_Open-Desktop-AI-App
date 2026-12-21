@@ -113,6 +113,13 @@ class VoiceSettingsRequest(BaseModel):
     speak_responses: bool | None = None
 
 
+class ApprovalRequestBody(BaseModel):
+    action: str = Field(min_length=1, max_length=120)
+    target_app: str = Field(default="desktop", max_length=120)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    reason: str = Field(default="", max_length=400)
+
+
 class OpenDesktopHost:
     """Composes lifecycle manager, security layer, runtimes, sessions, and event bus."""
 
@@ -150,7 +157,11 @@ class OpenDesktopHost:
             event_hook=lambda kind, msg, data: self.events.publish(kind, msg, data),
         )
         self.runtimes: dict[str, AgentRuntime] = {
-            "opencode": OpenCodeRuntime(lifecycle=self.lifecycle, safety=self.safety),
+            "opencode": OpenCodeRuntime(
+                lifecycle=self.lifecycle,
+                safety=self.safety,
+                host_endpoint=lambda: (self.public_url, self.session_token) if self.public_url else None,
+            ),
             "openai": OpenAIRuntime(vault=self.vault, dispatcher=self.dispatcher),
             "anthropic": AnthropicRuntime(vault=self.vault, dispatcher=self.dispatcher),
             "gemini": GeminiRuntime(vault=self.vault, dispatcher=self.dispatcher),
@@ -169,6 +180,9 @@ class OpenDesktopHost:
             on_trigger=lambda reason: self.trigger_emergency_stop(reason),
         )
         self.static_dir = static_dir
+        # Set by the supervising shell/launcher once the loopback port is bound;
+        # lets child MCP processes reach the approval API.
+        self.public_url: str | None = None
         # Set by the sidecar supervisor entry point; the endpoint is a no-op
         # (409) when a separate launcher owns the process lifecycle.
         self.shutdown_callback: Callable[[], None] | None = None
@@ -461,6 +475,18 @@ class OpenDesktopHost:
                 "approvals": host_ref.approvals.list_requests(status=status),
                 "policy_matrix": list(POLICY_MATRIX),
             }
+
+        @app.post("/api/approvals/request", dependencies=[Depends(require_auth)])
+        async def request_approval(req: ApprovalRequestBody) -> dict[str, Any]:
+            # Used by the MCP child process so tool-level approvals still reach the UI.
+            ok, approval = await asyncio.to_thread(
+                host_ref.approvals.request_and_wait,
+                action=req.action,
+                target_app=req.target_app,
+                arguments=req.arguments,
+                reason=req.reason or f"Approval requested for {req.action}",
+            )
+            return {"ok": ok, "id": approval.id, "status": approval.status, "digest": approval.digest}
 
         @app.post("/api/approvals/{request_id}", dependencies=[Depends(require_auth)])
         async def decide_approval(request_id: str, req: ApprovalDecisionRequest) -> dict[str, Any]:

@@ -205,3 +205,32 @@ fixes, dropdown error handling, and purging SAPI outside the lock.
 stdout, caching provider availability in `status()`, serializing concurrent
 SAPI `speak()` calls, and wall-clock assertions in the SAPI latency test that
 could flake on a loaded machine.
+
+---
+
+## B4-08 - Approval-gated app launch instead of a prose refusal
+
+**Goal.** When an instruction needs an app outside the default allowlist, let the
+user choose Allow or Deny rather than having the assistant refuse in text.
+
+**What was tried.** The launch policy now distinguishes allowlisted apps
+(`allow`) from everything else (`launch_app_unlisted` -> `require_approval`).
+Added trusted-name resolution (PATH, App Paths, Start Menu) and a bridge so the
+MCP child process can ask the host to display the approval.
+
+**What failed and why.** The first implementation only covered the direct cloud
+runtimes. The OpenCode path executes tools inside a separate MCP process with no
+access to the host's `ApprovalManager`, so the request never reached the UI.
+
+**What fixed it.** The host exposes `POST /api/approvals/request`;
+`OpenCodeRuntime` passes the loopback URL and session token to the MCP child via
+`opencode.json`; `launch_with_approval()` asks first and launches only with
+`approved=True`.
+
+**Evidence.** 88 tests pass, covering dispatcher allow/deny, the MCP bridge, the
+approval endpoint's auth, and trusted-name rejection of paths/shell strings. The
+frozen sidecar contract was re-verified.
+
+**Remaining risk.** The live click-through was not automated. WhatsApp is not
+installed on this machine, so a real messaging run was impossible. Screen
+recording remains unimplemented: there is no video encoder available.

@@ -92,6 +92,23 @@ def test_opencode_mcp_config_is_frozen_safe(monkeypatch, tmp_path):
     assert "PYTHONPATH" not in server["environment"]
 
 
+def test_opencode_mcp_config_passes_host_approval_endpoint(tmp_path):
+    from open_desktop_ai.runtimes.opencode_runtime import OpenCodeRuntime
+
+    runtime = OpenCodeRuntime(
+        lifecycle=MagicMock(connection=None),
+        safety=SafetyGuard(enabled=True),
+        host_endpoint=lambda: ("http://127.0.0.1:1234", "host-token"),
+    )
+    runtime._workspace_dir = tmp_path
+    runtime._write_local_mcp_config()
+
+    config = json.loads((tmp_path / "opencode.json").read_text(encoding="utf-8"))
+    environment = config["mcp"]["open_desktop_ai_noca"]["environment"]
+    assert environment["ODA_HOST_URL"] == "http://127.0.0.1:1234"
+    assert environment["ODA_HOST_TOKEN"] == "host-token"
+
+
 def test_opencode_mcp_config_in_development_uses_module_launch(monkeypatch, tmp_path):
     from open_desktop_ai.runtimes.opencode_runtime import OpenCodeRuntime
 

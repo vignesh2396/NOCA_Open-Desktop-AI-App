@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Callable
 
 from open_desktop_ai import paths
 from open_desktop_ai.automation import ControllerLifecycleManager
@@ -80,12 +80,14 @@ class OpenCodeRuntime(AgentRuntime):
         binary_path: Path | None = None,
         model: str | None = None,
         timeout_s: float = 120.0,
+        host_endpoint: Callable[[], tuple[str, str] | None] | None = None,
     ) -> None:
         self.lifecycle = lifecycle
         self.safety = safety
         self._binary = binary_path if binary_path is not None else discover_opencode_binary()
         self._model = model or self.default_model
         self._timeout_s = timeout_s
+        self._host_endpoint = host_endpoint
         self._workspace_dir: Path | None = None
         self._session_ids: dict[str, str] = {}
         self._active_procs: dict[str, asyncio.subprocess.Process] = {}
@@ -135,6 +137,11 @@ class OpenCodeRuntime(AgentRuntime):
         pythonpath = paths.mcp_pythonpath()
         if pythonpath:
             env_map["PYTHONPATH"] = pythonpath
+        if self._host_endpoint is not None:
+            endpoint = self._host_endpoint()
+            if endpoint and endpoint[0]:
+                env_map["ODA_HOST_URL"] = endpoint[0]
+                env_map["ODA_HOST_TOKEN"] = endpoint[1]
         if conn is not None:
             env_map.update(
                 {

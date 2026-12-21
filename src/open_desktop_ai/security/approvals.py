@@ -28,6 +28,7 @@ class ActionPolicy(str, enum.Enum):
 # Explicit policy matrix matching Batch 2 §6.
 POLICY_MATRIX: tuple[dict[str, str], ...] = (
     {"action": "Open Notepad / Calculator / Paint / Explorer", "policy": ActionPolicy.ALLOW.value},
+    {"action": "Launch an app outside the allowlist (e.g. WhatsApp)", "policy": ActionPolicy.REQUIRE_APPROVAL.value},
     {"action": "Type in approved target document", "policy": ActionPolicy.ALLOW.value},
     {"action": "Close window / destructive hotkey (Alt+F4, Ctrl+W, Shift+Del)", "policy": ActionPolicy.REQUIRE_APPROVAL.value},
     {"action": "Semantic delete / overwrite / submit", "policy": ActionPolicy.REQUIRE_APPROVAL.value},
@@ -88,6 +89,12 @@ def classify_action_policy(action: str, arguments: Mapping[str, Any] | None = No
             return ActionPolicy.REQUIRE_APPROVAL, f"Semantic operation '{op}' modifies or submits data irreversibly."
     if action == "launch_app":
         return ActionPolicy.ALLOW, "Application is on the explicit approved allowlist."
+    if action == "launch_app_unlisted":
+        app = str(args.get("application") or "the requested application")
+        return (
+            ActionPolicy.REQUIRE_APPROVAL,
+            f"Launching '{app}' is outside the default allowlist and requires explicit user approval.",
+        )
     return ActionPolicy.ALLOW, "Standard allowlisted desktop operation."
 
 

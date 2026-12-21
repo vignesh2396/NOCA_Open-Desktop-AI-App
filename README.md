@@ -32,7 +32,7 @@ Open-Desktop-AI/
       controller_host.py         # Ed25519 manifest check + loopback TLS + SHA-256 scoped token launcher
       lifecycle.py               # Persistent ControllerLifecycleManager (single warm controller + crash recovery)
       noca_client.py             # Authenticated HTTPS client (state-bound, no blind retry on timeout)
-      app_launcher.py            # Strict allowlist launcher (notepad, paint, calculator, explorer)
+      app_launcher.py            # Allowlist launcher (notepad, paint, calculator, explorer) + approval-gated other apps
       text_entry.py              # Window-verified UIA set_text + readback verification + focus guard
       observation.py             # CachedWindowObserver + PNG/JPEG capture optimizer
     runtimes/

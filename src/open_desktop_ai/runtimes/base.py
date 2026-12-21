@@ -39,7 +39,7 @@ SHARED_DESKTOP_TOOLS: tuple[dict[str, Any], ...] = (
             "properties": {
                 "application": {
                     "type": "string",
-                    "enum": ["notepad", "paint", "calculator", "explorer"],
+                    "description": "App identifier, e.g. notepad, paint, calculator, explorer. Other installed apps (e.g. WhatsApp) require explicit user approval.",
                 },
                 "reuse_existing": {"type": "boolean", "default": True},
             },

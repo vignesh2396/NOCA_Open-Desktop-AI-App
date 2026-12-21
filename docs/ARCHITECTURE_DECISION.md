@@ -124,6 +124,22 @@ This keeps the automation foundation **100% replaceable** and **100% independent
 - Reasoning must be written down when the decision is made - it cannot be recovered from the transcript later.
 - `.reports` is committed deliberately; binary artifacts remain gitignored.
 
+### D5 - App launches outside the allowlist require explicit approval
+
+**Context:** Requests for other desktop apps (e.g. WhatsApp) were answered with a prose refusal because `ApprovedAppLauncher` hard-rejects anything outside notepad/paint/calculator/explorer. The user should decide, not the assistant.
+
+**Decision:** Keep the four-app default allowlist. Any other installed app is classified by `ActionDispatcher` as `launch_app_unlisted` with policy `require_approval`; the Permissions screen shows the exact app name with Allow/Deny. On approval the launcher resolves the executable only from trusted sources (PATH, registered App Paths, Start Menu shortcuts) and never accepts paths, flags, or shell strings. Because the OpenCode runtime executes tools in a separate MCP child process, the host exposes `POST /api/approvals/request` and passes its loopback URL and session token to that child through `opencode.json`.
+
+**Alternatives considered:**
+- *Keep the hard allowlist.* Rejected: the user cannot decide and the assistant can only refuse.
+- *Accept arbitrary executable paths after approval.* Rejected: a prompt-injected model could point at any binary; resolving plain names from trusted sources keeps the target auditable.
+- *Let the MCP child decide on its own.* Rejected: approvals must surface in the desktop UI, which the child cannot reach without the host bridge.
+
+**Consequences:**
+- Every unlisted launch is a user decision bound to an auditable request digest.
+- The approval channel exists only while the host is running; without it the launch is refused.
+- Approving an app does not create new capabilities: screen recording still has no tool.
+
 ## Reuse protocol for the next similar task
 
 1. **Recall:** `second_brain_retrieve` the task topic, then read the latest `docs/BATCH*_REPORT.md` and this decision log before planning.

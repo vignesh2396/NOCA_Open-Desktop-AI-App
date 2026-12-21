@@ -5,7 +5,9 @@ from .app_launcher import (
     ApprovedAppLauncher,
     ApprovedAppSpec,
     LaunchResult,
+    approved_app_or_none,
     resolve_approved_app,
+    resolve_installed_app,
 )
 from .controller_host import (
     ControllerConnection,
@@ -38,6 +40,8 @@ __all__ = [
     "collect_uia_nodes",
     "decode_state_image",
     "extract_node_texts",
+    "approved_app_or_none",
     "resolve_approved_app",
+    "resolve_installed_app",
     "verify_noca_manifest",
 ]
